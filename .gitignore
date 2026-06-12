@@ -1,0 +1,16 @@
+# MATLAB temporary / build artifacts
+*.asv
+*.m~
+*.mat
+slprj/
+*.autosave
+octave-workspace
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Note: rendered figures in figures/*.png ARE tracked on purpose,
+# so the paper's figures are reproducible from this repository.
+# (Editable MATLAB .fig source files are excluded to keep the repo light.)
+figures/*.fig
