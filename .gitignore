@@ -6,11 +6,19 @@ slprj/
 *.autosave
 octave-workspace
 
+# The saved results of the published run ARE tracked, so that the figures
+# can be redrawn (FIGS_ONLY=1) and the numbers checked (verify_numbers.m).
+!results/mc_results.mat
+!results/sweep_results.mat
+!results/funnel_sweep.mat
+
+# Logs and debugging output
+results/*.log
+results/debug_*.mat
+
 # OS files
 .DS_Store
 Thumbs.db
 
-# Note: rendered figures in figures/*.png ARE tracked on purpose,
-# so the paper's figures are reproducible from this repository.
-# (Editable MATLAB .fig source files are excluded to keep the repo light.)
+# Rendered figures in figures/*.png ARE tracked on purpose.
 figures/*.fig

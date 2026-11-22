@@ -1,84 +1,113 @@
-# Adaptive Prescribed-Performance Backstepping Control with Event-Triggered Actuation for a 2-DOF Flexible-Joint Manipulator
+# Adaptive Prescribed-Performance Backstepping Control with Event-Triggered Actuation for Flexible-Joint Manipulators
 
-Reproducibility code for the manuscript on an **adaptive prescribed-performance backstepping controller with event-triggered actuation (PPC-BS-ET)** for a 2-DOF flexible-joint manipulator under payload variation. A single self-contained MATLAB script runs the full Monte-Carlo study, prints the results table and the Wilcoxon statistics, and regenerates all figures.
+MATLAB code that reproduces every table and figure of the revised manuscript *"Adaptive Prescribed-Performance Backstepping Control with Event-Triggered Actuation for Flexible-Joint Manipulators under Payload Variation"*. It simulates a 2-DOF flexible-joint arm with abrupt payload changes, the proposed controller, five baseline controllers and an ablation, and evaluates them in a 50-trial Monte-Carlo study.
+
+## The controller in brief
+
+The controller is a cascade with two parts:
+
+| Part | Where it runs | What it does |
+|------|---------------|--------------|
+| Central controller | central computer | Two prescribed-performance backstepping steps compute the spring-torque set-point `tau*` that keeps the tracking error inside a user-defined funnel. |
+| Adaptation | central computer | Projection-based laws estimate the payload mass and the two joint stiffnesses (three physical parameters, no function approximators). |
+| Event trigger | central computer → drives | The packet `(tau*, a_q, K_hat)` is sent only when `‖tau*_k − tau*‖ ≥ d1 + d2·exp(−d3·t)`. |
+| Joint-drive servo | each drive, every sample | A second-order command filter and a PD servo realize the spring torque. The servo replaces steps 3–4 of conventional flexible-joint backstepping. |
 
 ## Repository contents
 
-| File | Description |
+| Path | Description |
 |------|-------------|
-| `FJ_PPC_ETC.m` | Complete simulation: plant, all six controllers, 50-trial Monte-Carlo loop, metrics, figures, LaTeX table. |
-| `figures/` | Output directory; the script writes `fig1.png … fig7.png` here. |
-| `LICENSE` | MIT license. |
-| `.gitignore` | Excludes generated figures and MATLAB temporary files. |
+| `FJ_PPC_ETC_v2.m` | Complete study: plant, controllers, Monte-Carlo campaign, threshold sweep, funnel-width sweep, statistics and figures. |
+| `verify_numbers.m` | Recomputes every number quoted in the manuscript from the saved results. |
+| `results/` | Saved results of the published run (`mc_results.mat`, `sweep_results.mat`, `funnel_sweep.mat`) and the text summary `summary.txt`. |
+| `figures/` | The figures as they appear in the manuscript. |
 
 ## Requirements
 
-- **MATLAB R2020a or newer** (recommended). `exportgraphics` is used for figure export, with an automatic fallback to `print` on older releases.
-- **Statistics and Machine Learning Toolbox** — required for `signrank` (Wilcoxon signed-rank test) and `boxplot` (Fig. 5).
-- **GNU Octave** also runs the numerical core; install the `statistics` package for `signrank`/`boxplot`.
-
-No external dependencies beyond the above.
+- MATLAB R2021a or newer.
+- Statistics and Machine Learning Toolbox (`signrank`, `prctile`).
+- Parallel Computing Toolbox (optional). Without it, `parfor` runs serially.
 
 ## How to run
 
 ```matlab
-% from the repository root
-FJ_PPC_ETC
+% full study: 50 Monte-Carlo trials + sweeps + figures
+FJ_PPC_ETC_v2
+
+% redraw the figures from the saved results (about one minute)
+setenv('FIGS_ONLY','1'); FJ_PPC_ETC_v2
+
+% print every number used in the manuscript
+verify_numbers
 ```
 
-Runtime is a few minutes for the 50 trials (6 controllers × 12 s at 1 ms over 50 trials). Console output and figures appear on completion.
+The full study takes about 15 minutes on a 4-core machine. Results are written to `results/`, and figures to `figures/`.
 
-## What it produces
+Optional environment variables:
 
-- A **Monte-Carlo results table** (mean ± std over 50 trials) for every metric and controller.
-- A ready-to-paste **LaTeX table** matching Table II of the paper.
-- The **Wilcoxon signed-rank test** of prescribed-performance violation, proposed vs. each baseline.
-- A separate **Max err (q₂)** block in paper column order.
-- **Seven figures** saved to `figures/` (tracking & funnel, torque & effort, adaptation & event-triggering, stability, Monte-Carlo box plots, performance summary, disturbance/ISS/FDI).
+| Variable | Effect |
+|----------|--------|
+| `MC_TRIALS`, `SWEEP_TRIALS` | Number of Monte-Carlo trials (default 50) and of trials per sweep point (default 10). |
+| `QUICK=1` | Skip the sweeps and the figures. |
+| `FIGS_ONLY=1` | Redraw the figures from `results/` without re-running the study. |
+| `FIGDIR` | Output folder for the figures. |
+| `TUNE` | Override parameters, e.g. `TUNE="rhoi=[0.06;0.06]"` for a narrower funnel. Separate several overrides with `\|`. |
+
+## Fair comparison
+
+All controllers share the same drive servo, the same 4 ms actuator lag, the same actuator limit (60 N m) and the same measurement-noise realization in each trial. They differ only in how the central controller computes the link-acceleration command and the spring-torque set-point.
+
+| # | Controller | Set-point transmission |
+|---|------------|------------------------|
+| 1 | Proposed (adaptive PPC backstepping) | event-triggered, decaying threshold |
+| 2 | PID with anti-windup | every sample |
+| 3 | Boundary-layer sliding-mode control | every sample |
+| 4 | Backstepping | every sample |
+| 5 | Non-singular fast terminal SMC | every sample |
+| 6 | ET-PPC (conventional PPC backstepping, nominal model) | event-triggered, relative threshold |
+| 7 | Proposed without adaptation (ablation) | event-triggered, decaying threshold |
+
+## Main results (50 trials, final funnel width 0.08 rad)
+
+| Metric | Proposed | PID+AW | SMC | BS | NFTSMC | ET-PPC |
+|--------|---------:|-------:|----:|---:|-------:|-------:|
+| RMSE sum (mrad) | **20.8** | 42.6 | 48.6 | 47.1 | 28.5 | 27.4 |
+| ITAE (rad s²) | **0.78** | 2.54 | 2.80 | 3.44 | 1.61 | 1.61 |
+| Funnel violation (%) | **0** | **0** | 4.8 | **0** | **0** | **0** |
+| Chattering (N m/s) | 2080 | **867** | 4688 | 1240 | 4676 | 2250 |
+| Update rate (%) | **29.3** | 100 | 100 | 100 | 100 | 48.1 |
+
+The update rate is the percentage of sampling instants at which a packet is sent to the drives. `results/summary.txt` lists all metrics with standard deviations and the paired Wilcoxon tests.
+
+## Limitations
+
+- Actuator saturation is not compensated. It is treated as a feasibility condition on the funnel width. For final funnel widths of 0.05 rad and below, both prescribed-performance controllers become unstable (`figures/fig_funnelsweep.png`).
+- The payload and stiffness estimates are bounded but do not, in general, converge to the true values, because the reference is not persistently exciting.
 
 ## Reproducibility
 
-The run is fully seeded: a global `rng(42,'twister')` plus a per-trial `rng(trial+100,'twister')`. Results are therefore deterministic and identical across runs on a given MATLAB/Octave version. The numbers reported in the manuscript (Table II and Figs. 1–7) are produced directly by this script with the parameters as committed — no manual editing of outputs.
+Every trial uses a fixed random seed, and all controllers in a trial see the same noise. Repeated runs on the same MATLAB release give identical results.
 
-## Mapping to the manuscript
+## Previous version
 
-- **Table II** ← Sections 9 and 11 (console table and LaTeX table).
-- **Figures 1–7** ← Section 10.
-- **Controller gains and plant parameters** ← Sections 2 and 5 (single source of truth; change them there to explore alternatives).
-
-## Controllers compared
-
-1. **Proposed** — PPC backstepping with command filter, composite (payload + stiffness) adaptation, anti-windup, and event-triggered actuation.
-2. **PID + anti-windup**
-3. **Boundary-layer SMC**
-4. **Backstepping**
-5. **Non-singular fast terminal SMC (NFTSMC)**
-6. **ET-PPC** — a recent-literature event-triggered prescribed-performance comparator (relative-threshold trigger, nominal model).
-
-## Metrics
-
-Computed over the 12 s horizon, averaged over 50 trials, with steady-state metrics evaluated after the first 0.5 s:
-RMSE per joint `sqrt(mean(e^2))`; max error `max|e|`; chattering as the RMS applied-torque rate `sqrt(mean(du1^2)+mean(du2^2))`; ITAE `∫ t(|e1|+|e2|) dt`; control effort `∫ ||u||^2 dt`; prescribed-performance violation as the percentage of samples with `|e_i| ≥ rho_i` (overall and in post-step windows); step peak; and event-trigger rate.
-
-## Note on adaptation
-
-The payload and stiffness estimates are guaranteed **bounded** (projection + sigma-modification), not convergent: a tracking trajectory is not persistently exciting, so the estimates settle within their projection sets rather than converging to true values. The figures and text report them accordingly.
+The code that accompanied the first submission is available under the tag [`v1-initial-submission`](../../tree/v1-initial-submission).
 
 ## Citation
 
-This manuscript is currently under review. Please update with the final reference once available:
+The manuscript is under review. Please cite it as follows until the final reference is available:
 
 ```bibtex
 @article{sadman_ppcbset_flexiblejoint,
   author  = {Raheeb Sadman},
   title   = {Adaptive Prescribed-Performance Backstepping Control with
-             Event-Triggered Actuation for a 2-DOF Flexible-Joint Manipulator},
+             Event-Triggered Actuation for Flexible-Joint Manipulators
+             under Payload Variation},
   journal = {Manuscript under review},
   year    = {2026},
-  note    = {Code: https://github.com/<your-username>/ppc-bs-et-flexible-joint}
+  note    = {Code: https://github.com/Raheeb223/ppc-bs-et-flexible-joint}
 }
 ```
 
 ## License
 
-Released under the MIT License — see [`LICENSE`](LICENSE).
+Released under the MIT License. See [`LICENSE`](LICENSE).
