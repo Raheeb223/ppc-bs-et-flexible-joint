@@ -59,6 +59,15 @@ end
 if strcmp(getenv('DIST'),'1')          % disturbance stress test (protocol: results/disturbance_protocol.md)
     disturbance_test(S, RESDIR); return
 end
+if strcmp(getenv('DESIGN'),'1')        % drive specification -> narrowest funnel (Proposition 1)
+    design_table(S, RESDIR); paired_stats(RESDIR); return
+end
+if strcmp(getenv('SENS'),'1')          % k_p and threshold sensitivity (protocol: results/sensitivity_fidelity_protocol.md)
+    sensitivity_test(S, RESDIR); return
+end
+if strcmp(getenv('FIDEL'),'1')         % network delay and quantization (same protocol)
+    fidelity_test(S, RESDIR); return
+end
 if strcmp(getenv('LONGSAT'),'1')       % long-horizon saturation test (protocol: results/longsat_protocol.md)
     longsat_test(S, RESDIR); return
 end
@@ -266,6 +275,9 @@ function S = setup()
     S.dist_amp = 2.0; S.dist_freqs = [2 5 8]; S.dist_phases = [0 pi/3 pi/6];
     % extra torque pulse on the links (disturbance stress test; 0 = off)
     S.dp_amp = 0; S.dp_dur = 0.05;
+    % implementation effects (fidelity test; 0 = off): network delay of the
+    % controller-to-drive packets [samples], encoder step [rad], torque-command step [N m]
+    S.delay_n = 0; S.q_enc = 0; S.q_dac = 0;
     % optional overrides for tuning: env TUNE="field=[v1;v2]|field=v"
     S = apply_overrides(S);
     S.kappa(7) = S.kappa(1);                 % the ablation keeps the gains of the proposed controller
@@ -574,6 +586,133 @@ function longsat_test(S, RESDIR)
     fclose(fid);
 end
 
+function design_table(S, RESDIR)
+    % Drive specification -> predicted narrowest funnel (Proposition 1), from the
+    % linearization only (no simulation). Servo critically damped, kv = 2 sqrt(kp).
+    % rc_max: largest critical width over the frozen configurations and payload
+    % phases; s_c = lam/rc_max^2; rho_star: predicted narrowest final width.
+    kps = [100 225 400 900 1600]; wfs = [30 60 120]; lags = [0.002 0.004 0.008];
+    q2g = linspace(-0.8, 0.8, 9); mps = [0 0.8 1.5 1.1];
+    rows = zeros(0, 6);
+    for lag = lags
+        for wf = wfs
+            for kp = kps
+                Si = S; Si.kp = kp; Si.kv = 2*sqrt(kp); Si.wf = wf; Si.tau_lp = lag;
+                rcm = 0;
+                for mp = mps
+                    for q2 = q2g
+                        r = crit_rho(Si, 1, mp, [0; q2]);
+                        if isnan(r), r = Inf; end          % unstable at every width up to 0.5 rad
+                        rcm = max(rcm, r);
+                    end
+                end
+                if isinf(rcm), rs = Inf; else, rs = predicted_width(Si, 1); end
+                rows(end+1,:) = [kp, wf, 1e3*lag, rcm, Si.lam(1)/rcm^2, rs]; %#ok<AGROW>
+            end
+        end
+    end
+    DT = rows; save(fullfile(RESDIR,'design_table.mat'), 'DT');
+    fid = fopen(fullfile(RESDIR,'design_table.txt'),'w');
+    o2(fid, 'Drive specification -> narrowest funnel (Proposition 1), lambda = %.3g, kv = 2 sqrt(kp)\n', S.lam(1));
+    o2(fid, '%6s %6s %7s %10s %12s %10s\n', 'kp', 'wf', 'lag ms', 'rho_c max', 's_c [1/rad2]', 'rho_inf*');
+    for i = 1:size(DT,1), o2(fid, '%6g %6g %7g %10.4f %12.1f %10.4f\n', DT(i,:)); end
+    fclose(fid);
+end
+
+function sensitivity_test(S, RESDIR)
+    % Sensitivity of the proposed controller to the servo gain kp and to the
+    % trigger threshold delta1 (results/sensitivity_fidelity_protocol.md), on
+    % the 50 Monte-Carlo trials of the main study (seeds 1-50), one change at a time.
+    cfg = {'nominal', struct(), struct(); ...
+           'k_p = 225', struct('kp',225,'kv',30), struct(); 'k_p = 900', struct('kp',900,'kv',60), struct(); ...
+           'k_p = 1600', struct('kp',1600,'kv',80), struct(); ...
+           'delta_1 = 0.6', struct(), struct('d1',0.6); 'delta_1 = 2.4', struct(), struct('d1',2.4); ...
+           'delta_1 = 4.0', struct(), struct('d1',4.0)};
+    NT = 50; nc = size(cfg,1); Q = zeros(nc, NT, 7);
+    for ic = 1:nc
+        Sc = apply_cfg(S, cfg{ic,2}); opt = cfg{ic,3}; row = zeros(NT, 7);
+        parfor tr = 1:NT
+            L = sim_ctrl(1, Sc, make_trial(Sc, tr), opt);
+            row(tr,:) = run_stats(Sc, L);
+        end
+        Q(ic,:,:) = row;
+        fprintf('  sensitivity: %s done\n', cfg{ic,1});
+    end
+    save(fullfile(RESDIR,'sensitivity.mat'), 'Q', 'cfg', 'NT');
+    fid = fopen(fullfile(RESDIR,'sensitivity.txt'),'w');
+    o2(fid, 'Sensitivity of the proposed controller (protocol in sensitivity_fidelity_protocol.md), %d trials, seeds 1-%d\n', NT, NT);
+    stats_table(fid, cfg(:,1), Q);
+    fclose(fid);
+end
+
+function fidelity_test(S, RESDIR)
+    % Implementation effects (results/sensitivity_fidelity_protocol.md): network
+    % delay on the controller-to-drive channel, 16-bit encoders on q and theta,
+    % 12-bit torque command over +-umax; all controllers, seeds 1-50.
+    cfg = {'delay 2 ms + quant.', 2, 2*pi/2^16, 2*S.umax/2^12; 'delay 5 ms + quant.', 5, 2*pi/2^16, 2*S.umax/2^12};
+    cs = 1:7; names = {'Proposed','PID+AW','SMC','BS','NFTSMC','ET-PPC','Prop. (no adapt.)'};
+    NT = 50; nc = size(cfg,1); FQ = zeros(nc, numel(cs), NT, 7);
+    for ic = 1:nc
+        Sc = S; Sc.delay_n = cfg{ic,2}; Sc.q_enc = cfg{ic,3}; Sc.q_dac = cfg{ic,4};
+        R = zeros(NT, numel(cs), 7);
+        parfor tr = 1:NT
+            TR = make_trial(Sc, tr); row = zeros(numel(cs), 7);
+            for j = 1:numel(cs), row(j,:) = run_stats(Sc, sim_ctrl(cs(j), Sc, TR, struct())); end
+            R(tr,:,:) = row;
+        end
+        FQ(ic,:,:,:) = permute(R, [2 1 3]);
+        fprintf('  fidelity: %s done\n', cfg{ic,1});
+    end
+    save(fullfile(RESDIR,'fidelity.mat'), 'FQ', 'cfg', 'names', 'NT');
+    fid = fopen(fullfile(RESDIR,'fidelity.txt'),'w');
+    o2(fid, 'Implementation effects (protocol in sensitivity_fidelity_protocol.md), %d trials, seeds 1-%d\n', NT, NT);
+    for ic = 1:nc
+        o2(fid, '\n%s: delay %d samples, encoder step %.3g rad, torque step %.3g N m\n', cfg{ic,1}, cfg{ic,2}, cfg{ic,3}, cfg{ic,4});
+        stats_table(fid, names, squeeze(FQ(ic,:,:,:)));
+    end
+    fclose(fid);
+end
+
+function v = run_stats(S, L)
+    % [left funnel, lost stability, RMSE sum, update rate %, min inter-event s, saturated %, max|e|/rho]
+    dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+    lf = dv || any(any(abs(L.e) >= S.RHO1));
+    ev = find(L.trig); if numel(ev) > 1, mi = min(diff(ev))*S.Ts; else, mi = NaN; end
+    v = [lf, dv, rmse_sum(L), 100*mean(L.trig), mi, 100*mean(L.sat), max(max(abs(L.e)./S.RHO1))];
+end
+
+function stats_table(fid, rn, Q)
+    o2(fid, '%-20s %6s %6s %12s %10s %10s %10s %10s\n', '', 'left', 'div.', 'RMSE [mrad]', 'update %', 'MIET [ms]', 'sat. %', 'max e/rho');
+    for i = 1:numel(rn)
+        m = squeeze(Q(i,:,:)); ok = m(:,2) == 0;
+        o2(fid, '%-20s %6d %6d %12.1f %10.1f %10.0f %10.3f %10.3f\n', rn{i}, sum(m(:,1)), sum(m(:,2)), ...
+            1e3*mean(m(ok,3)), mean(m(:,4)), 1e3*min(m(:,5)), mean(m(:,6)), median(m(:,7)));
+    end
+end
+
+function paired_stats(RESDIR)
+    % Paired effect sizes for Table 6 (main Monte-Carlo campaign): proposed minus
+    % baseline, mean difference with 95% t-interval and the matched-pairs
+    % rank-biserial correlation r = (W+ - W-)/(W+ + W-) (negative: proposed lower).
+    R = load(fullfile(RESDIR,'mc_results.mat')); A = R.A; names = R.names;
+    mets = {'RMSE sum [mrad]', 1e3*(A.RMSE1 + A.RMSE2); 'max|e|/rho', A.XIMAX; 'Chattering [N m/s]', A.CHAT};
+    fid = fopen(fullfile(RESDIR,'paired_effects.txt'),'w');
+    o2(fid, 'Paired differences, proposed minus baseline, %d trials (main campaign)\n', size(A.RMSE1,1));
+    PE = struct();
+    for k = 1:size(mets,1)
+        X = mets{k,2}; o2(fid, '\n%s\n', mets{k,1});
+        for c = 2:6
+            d = X(:,1) - X(:,c); n = numel(d); md = mean(d); h = tinv(0.975, n-1)*std(d)/sqrt(n);
+            rk = tiedrank(abs(d)); wp = sum(rk(d > 0)); wm = sum(rk(d < 0)); r = (wp - wm)/(wp + wm);
+            o2(fid, '  vs %-8s mean diff %9.3f  95%% CI [%9.3f, %9.3f]  rank-biserial r = %6.2f  (%.1f%% of baseline mean)\n', ...
+                names{c}, md, md - h, md + h, r, 100*md/mean(X(:,c)));
+            PE(k,c).md = md; PE(k,c).lo = md - h; PE(k,c).hi = md + h; PE(k,c).r = r;
+        end
+    end
+    fclose(fid);
+    save(fullfile(RESDIR,'paired_effects.mat'), 'PE', 'mets');
+end
+
 function cfgs = critw2_cfgs(S)
     % configurations of the refined critical-width study (critical_width2_protocol.md):
     % the six of the original study, then three new ones
@@ -855,6 +994,7 @@ function L = sim_ctrl(c, S, TR, opt)
     eta = zeros(2,1); deta = zeros(2,1); uprev = zeros(2,1);
     N = S.N; Ts = S.Ts; P = S.P; Pt = TR.Pt;
     X = zeros(8,N); X(:,1) = TR.x0;
+    dly = S.delay_n; if dly > 0, HT = zeros(2,N); HA = HT; HK = HT; end
     L.e = zeros(2,N); L.ua = zeros(2,N); L.uc = zeros(2,N);
     L.eps1 = zeros(2,N); L.epsz = zeros(2,N); L.xi1 = zeros(2,N);
     L.mph = zeros(1,N); L.Kh = zeros(2,N); L.trig = false(1,N); L.sat = false(1,N);
@@ -868,6 +1008,7 @@ function L = sim_ctrl(c, S, TR, opt)
         qd = S.QD(:,k); dqd = S.DQD(:,k); ddqd = S.DDQD(:,k);
         qm = x(1:2)+TR.NQ(:,k); dqm = x(3:4)+TR.NVQ(:,k);
         thm = x(5:6)+TR.NTH(:,k); dthm = x(7:8)+TR.NVTH(:,k);
+        if S.q_enc > 0, qm = S.q_enc*round(qm/S.q_enc); thm = S.q_enc*round(thm/S.q_enc); end   % encoders
         vqf = (1-S.lp_v)*vqf + S.lp_v*dqm; dq = vqf;
         e = qm-qd; de = dq-dqd; r1 = S.RHO1(:,k); dr1 = S.DRHO1(:,k);
         m2u = P.m2; Ku = S.K0; custom = false;
@@ -946,15 +1087,22 @@ function L = sim_ctrl(c, S, TR, opt)
         fire = first || fireT || fireK;
         L.trigK(k) = fireK && ~fireT && ~first;                 % event caused by the guard only
         if fire, th_h = tau_s; aq_h = a_q; K_h = Ku; L.trig(k) = true; end
+        if dly > 0                               % network delay: a packet reaches the drives dly samples later
+            HT(:,k) = th_h; HA(:,k) = aq_h; HK(:,k) = K_h; kk = max(1, k-dly);
+            th_d = HT(:,kk); aq_d = HA(:,kk); K_d = HK(:,kk);
+        else
+            th_d = th_h; aq_d = aq_h; K_d = K_h;
+        end
         % ---- local joint-drive servo (runs every sample on local sensors) ----
-        dstar = th_h./K_h; thstar = qm + dstar;          % desired deflection / motor angle
+        dstar = th_d./K_d; thstar = qm + dstar;          % desired deflection / motor angle
         if first, df = dstar; dfd = zeros(2,1); end
         dfdd = S.wf^2*(dstar-df) - 2*S.wf*dfd;           % 2nd-order command filter
-        u = K_h.*(thm-qm) + S.Bm.*dthm + S.Jm.*(aq_h + dfdd - S.kp*(thm-thstar) - S.kv*(dthm-dq-dfd));
+        u = K_d.*(thm-qm) + S.Bm.*dthm + S.Jm.*(aq_d + dfdd - S.kp*(thm-thstar) - S.kv*(dthm-dq-dfd));
         df = df + Ts*dfd; dfd = dfd + Ts*dfdd;
         L.inner(k) = norm(thm-thstar);
         % ---- saturation and actuator ----
         uc = min(S.umax,max(-S.umax,u)); L.sat(k) = any(abs(u)>S.umax);
+        if S.q_dac > 0, uc = S.q_dac*round(uc/S.q_dac); end   % torque-command resolution
         L.du(:,k) = u - uc; uprev = u;           % drive command, reported with the measurements
         uf = uf + (Ts/S.tau_lp)*(uc-uf);
         L.uc(:,k) = uc; L.ua(:,k) = uf; L.mph(k) = mph; L.Kh(:,k) = Kh;

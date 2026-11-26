@@ -18,10 +18,10 @@ The controller is a cascade with two parts:
 
 | Path | Description |
 |------|-------------|
-| `FJ_PPC_ETC_v2.m` | Complete study: plant, controllers, gain tuning, Monte-Carlo campaign, threshold sweep, funnel-width sweep, narrowest-funnel studies, robustness test, disturbance test, long-horizon saturation test, statistics and figures. |
+| `FJ_PPC_ETC_v2.m` | Complete study: plant, controllers, gain tuning, Monte-Carlo campaign, threshold sweep, funnel-width sweep, narrowest-funnel studies, robustness test, disturbance test, long-horizon saturation test, design table of the narrowest funnel, sensitivity and implementation-effects tests, statistics and figures. |
 | `verify_numbers.m` | Recomputes every number quoted in the manuscript from the saved results. |
-| `results/` | Saved results of the published run (`gain_tuning.mat`, `mc_results.mat`, `sweep_results.mat`, `funnel_sweep.mat`, `critical_width.mat`, `robust_results.mat`) and the text summaries `gain_tuning.txt`, `summary.txt`, `critical_width.txt` and `robust.txt`; results of the later tests (`dist_results.mat`, `critical_width2.mat`, `longsat.mat`) with the summaries `dist.txt`, `critical_width2_pred.txt`, `critical_width2.txt` and `longsat.txt`. |
-| `results/*_protocol.md` | Protocols of the robustness test, the disturbance test, the refined narrowest-funnel study and the long-horizon saturation test, each written before the test was run. |
+| `results/` | Saved results of the published run (`gain_tuning.mat`, `mc_results.mat`, `sweep_results.mat`, `funnel_sweep.mat`, `critical_width.mat`, `robust_results.mat`) and the text summaries `gain_tuning.txt`, `summary.txt`, `critical_width.txt` and `robust.txt`; results of the later tests (`dist_results.mat`, `critical_width2.mat`, `longsat.mat`) with the summaries `dist.txt`, `critical_width2_pred.txt`, `critical_width2.txt` and `longsat.txt`; the design table (`design_table.txt`), the paired effect sizes (`paired_effects.txt`) and the sensitivity and implementation-effects tests (`sensitivity.mat`, `fidelity.mat`, `sensitivity.txt`, `fidelity.txt`). |
+| `results/*_protocol.md` | Protocols of the robustness test, the disturbance test, the refined narrowest-funnel study, the long-horizon saturation test and the sensitivity and implementation-effects tests, each written before the test was run. |
 | `figures/` | The figures as they appear in the manuscript. |
 
 ## Requirements
@@ -58,6 +58,13 @@ setenv('CRITW2','grid'); FJ_PPC_ETC_v2
 % long-horizon saturation test, 60 s runs (about 30 minutes)
 setenv('CRITW2',''); setenv('LONGSAT','1'); FJ_PPC_ETC_v2
 
+% narrowest funnel for other drives, and paired effect sizes (about one minute)
+setenv('LONGSAT',''); setenv('DESIGN','1'); FJ_PPC_ETC_v2
+
+% sensitivity to k_p and delta_1 (about 25 minutes), then network delay and quantization (about 60 minutes)
+setenv('DESIGN',''); setenv('SENS','1'); FJ_PPC_ETC_v2
+setenv('SENS',''); setenv('FIDEL','1'); FJ_PPC_ETC_v2
+
 % print every number used in the manuscript
 verify_numbers
 ```
@@ -77,12 +84,15 @@ Optional environment variables:
 | `DIST=1` | Run the disturbance test of `results/disturbance_protocol.md` (`results/dist.txt`). |
 | `CRITW2=pred`, `CRITW2=grid` | Refined narrowest funnel of `results/critical_width2_protocol.md`: predictions, then simulations on the width grid (`results/critical_width2.txt`, `figures/fig_critwidth.png`). |
 | `LONGSAT=1` | Run the long-horizon saturation test of `results/longsat_protocol.md` (`results/longsat.txt`). |
+| `DESIGN=1` | Compute the predicted narrowest funnel for drives with other servo gains, command filters and actuator lags (`results/design_table.txt`), and the paired effect sizes of the main study (`results/paired_effects.txt`). No simulation. |
+| `SENS=1` | Sensitivity of the proposed controller to `k_p` and `delta_1` (`results/sensitivity_fidelity_protocol.md`, `results/sensitivity.txt`). |
+| `FIDEL=1` | All controllers with a network delay of 2 or 5 ms, 16-bit encoders and a 12-bit torque command (same protocol, `results/fidelity.txt`). |
 | `FIGDIR` | Output folder for the figures. |
 | `TUNE` | Override parameters, e.g. `TUNE="rhoi=[0.06;0.06]"` for a narrower funnel, or `TUNE="kappa=[1 1 1 1 1 1 1 1]"` to run every controller with its untuned base gains. Separate several overrides with `\|`. |
 
 ## Fair comparison
 
-All controllers share the same drive servo, the same 4 ms actuator lag, the same actuator limit (60 N m) and the same measurement-noise realization in each trial. They differ only in how the central controller computes the link-acceleration command and the spring-torque set-point. The gains of all controllers, the proposed one included, are tuned with the same procedure. The closed-loop bandwidth of each controller is scaled by a factor κ (each gain is multiplied by κⁿ, where n is its order in 1/s), and κ is chosen on 10 tuning trials that are used nowhere else: the factor with the lowest RMSE at which no trial diverged, left the funnel or saturated the actuator. SMC, NFTSMC and ET-PPC saturate the actuator at every factor, so for them the saturation condition is dropped. The chosen factors are stored in `S.kappa` (function `setup`), the resulting gains are printed in `results/summary.txt` and listed in Table 4 of the manuscript, and `GAIN_TUNING=1` repeats the choice. The same gains are used in every trial.
+All controllers share the same drive servo, the same 4 ms actuator lag, the same actuator limit (60 N m) and the same measurement-noise realization in each trial. They differ only in how the central controller computes the link-acceleration command and the spring-torque set-point. The gains of all controllers, the proposed one included, are tuned with the same procedure. The closed-loop bandwidth of each controller is scaled by a factor κ (each gain is multiplied by κⁿ, where n is its order in 1/s), and κ is chosen on 10 tuning trials that are used nowhere else: the factor with the lowest RMSE at which no trial diverged, left the funnel or saturated the actuator. SMC, NFTSMC and ET-PPC saturate the actuator at every factor, so for them the saturation condition is dropped. The chosen factors are stored in `S.kappa` (function `setup`), the resulting gains are printed in `results/summary.txt` and listed in Table 5 of the manuscript, and `GAIN_TUNING=1` repeats the choice. The same gains are used in every trial.
 
 | # | Controller | Set-point transmission | Bandwidth factor κ |
 |---|------------|------------------------|-------------------:|
@@ -113,9 +123,11 @@ The update rate is the percentage of sampling instants at which a packet is sent
 ## Limits of the guarantee
 
 - **Narrowest funnel.** A linearization of the closed loop gives the narrowest admissible funnel, `rho_c = sqrt(lambda/s_c)`, where `lambda` is the funnel gain and `s_c` the largest funnel stiffness that the drive tolerates (77 N m/rad here, so `rho_c` = 0.051 rad). In nine configurations, three of them predicted before they were simulated, every trial with a fixed funnel left it below the predicted width, and the observed limits lay 2–25 % above it (`figures/fig_critwidth.png`). A refinement that accounts for the nonlinearity of the funnel closed only a small part of this gap and failed the criterion fixed in advance (`results/critical_width2.txt`). Without any torque limit, the controller failed at the same widths: the limit is set by the dynamics of the drive, not by its torque limit.
-- **Saturation.** The guarantee survives saturation with a finite excess, in the widening funnel. In the funnel-width sweep, the widening funnel kept the controller inside the prescribed funnel down to 0.05 rad, where the fixed funnel lost stability in 9 of 10 trials, and kept 9 of 10 trials stable at 0.04 rad. It never acts when no drive saturates (as in the main study), and with gains that are too low it can be harmful. Below the critical width, the prescribed funnel cannot be recovered robustly: in runs of 60 s at 0.040 and 0.045 rad, the drives saturated again and again, and the error left the prescribed funnel in 19 of 20 trials (`results/longsat.txt`).
+- **Design table.** `DESIGN=1` computes `rho_c` before any experiment for other drives (`results/design_table.txt`). A faster command filter lowers it most (0.045 rad at 120 rad/s); beyond `k_p` of about 400 s^-2 a faster servo hardly helps; a drive with `k_p` <= 225 s^-2 and a 30 rad/s filter is unstable at every width with these gains.
+- **Saturation.** No anti-windup compensator is added. Under saturation with a finite excess, the guarantee is kept within the widening funnel. In the funnel-width sweep, the widening funnel kept the controller inside the prescribed funnel down to 0.05 rad, where the fixed funnel lost stability in 9 of 10 trials, and kept 9 of 10 trials stable at 0.04 rad. It never acts when no drive saturates (as in the main study), and with gains that are too low it can be harmful. Below the critical width, the prescribed funnel cannot be recovered robustly: in runs of 60 s at 0.040 and 0.045 rad, the drives saturated again and again, and the error left the prescribed funnel in 19 of 20 trials (`results/longsat.txt`).
 - **Robustness test.** In a robustness test fixed in advance (`results/robustness_protocol.md`), with the payload x1.5 or x2, the stiffness -20 % or +20 %, or the reference 1.25 or 1.5 times faster, the proposed controller never left the funnel in 120 trials, even with the payload and the stiffness outside its projection sets. PID+AW, BS and ET-PPC did not leave it either and remained as accurate or more accurate; SMC, NFTSMC and the controller without adaptation failed under the payload changes (`results/robust.txt`).
 - **Disturbance test.** In a second test fixed in advance (`results/disturbance_protocol.md`), torque pulses and load steps of 2.5–30 N m on the links pushed the error toward the funnel boundary. Under load steps of 10 and 15 N m, the proposed controller left the funnel in 3 and 11 of 20 trials, against 8 and 19 for PID+AW and 12 and 20 for BS. Under 20 N m and more, it lost stability in most trials, whereas PID+AW and BS degraded gradually (`results/dist.txt`).
+- **Sensitivity and implementation effects.** In a third test fixed in advance (`results/sensitivity_fidelity_protocol.md`), the proposed controller never left the funnel with `k_p` from 225 to 1600 s^-2, and its RMSE changed by less than 1 mrad. Raising `delta_1` to 4.0 N m lowered the update rate to 3.6 %, but 2 of 50 trials then left the funnel, which missed the prediction. With a network delay of 2 or 5 ms, 16-bit encoders and a 12-bit torque command, it never left the funnel; at 5 ms, ET-PPC lost stability in 9 of 50 trials (`results/sensitivity.txt`, `results/fidelity.txt`).
 
 ## Limitations
 

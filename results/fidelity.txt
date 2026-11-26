@@ -1,0 +1,21 @@
+Implementation effects (protocol in sensitivity_fidelity_protocol.md), 50 trials, seeds 1-50
+
+delay 2 ms + quant.: delay 2 samples, encoder step 9.59e-05 rad, torque step 0.0293 N m
+                       left   div.  RMSE [mrad]   update %  MIET [ms]     sat. %  max e/rho
+Proposed                  0      0         20.8       29.4          1      0.000      0.266
+PID+AW                    0      0         18.8      100.0          1      0.000      0.257
+SMC                       0      0         23.0      100.0          1      5.452      0.348
+BS                        0      0         27.1      100.0          1      0.000      0.379
+NFTSMC                    0      0         28.4      100.0          1      3.795      0.550
+ET-PPC                    0      0         18.6       71.3          1      0.131      0.247
+Prop. (no adapt.)         0      0         37.2       18.3          1      0.002      0.570
+
+delay 5 ms + quant.: delay 5 samples, encoder step 9.59e-05 rad, torque step 0.0293 N m
+                       left   div.  RMSE [mrad]   update %  MIET [ms]     sat. %  max e/rho
+Proposed                  0      0         21.3       29.8          1      0.000      0.275
+PID+AW                    0      0         18.9      100.0          1      0.000      0.265
+SMC                       0      0         25.3      100.0          1      4.763      0.395
+BS                        0      0         27.2      100.0          1      0.000      0.384
+NFTSMC                    1      0         33.2      100.0          1      3.207      0.687
+ET-PPC                    9      9         20.5       61.1          1     14.177      0.310
+Prop. (no adapt.)         0      0         37.6       18.5          1      0.002      0.571

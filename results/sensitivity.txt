@@ -1,0 +1,9 @@
+Sensitivity of the proposed controller (protocol in sensitivity_fidelity_protocol.md), 50 trials, seeds 1-50
+                       left   div.  RMSE [mrad]   update %  MIET [ms]     sat. %  max e/rho
+nominal                   0      0         20.7       29.3          1      0.000      0.260
+k_p = 225                 0      0         21.4       30.0          1      0.000      0.270
+k_p = 900                 0      0         19.9       28.8          1      0.000      0.252
+k_p = 1600                0      0         20.6       28.6          1      0.000      0.257
+delta_1 = 0.6             0      0         19.7       52.4          1      0.000      0.251
+delta_1 = 2.4             0      0         25.0        8.6          1      0.000      0.484
+delta_1 = 4.0             2      0         31.3        3.6          1      0.052      0.789

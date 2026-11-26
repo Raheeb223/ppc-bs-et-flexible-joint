@@ -18,6 +18,10 @@ octave-workspace
 !results/critical_width2.mat
 !results/critical_width2_pred.mat
 !results/longsat.mat
+!results/design_table.mat
+!results/paired_effects.mat
+!results/sensitivity.mat
+!results/fidelity.mat
 
 # Logs and debugging output
 results/*.log

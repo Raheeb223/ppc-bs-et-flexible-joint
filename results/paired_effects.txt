@@ -1,0 +1,22 @@
+Paired differences, proposed minus baseline, 50 trials (main campaign)
+
+RMSE sum [mrad]
+  vs PID+AW   mean diff     1.935  95% CI [    1.727,     2.142]  rank-biserial r =   1.00  (10.3% of baseline mean)
+  vs SMC      mean diff    -0.837  95% CI [   -1.080,    -0.593]  rank-biserial r =  -0.83  (-3.9% of baseline mean)
+  vs BS       mean diff    -6.344  95% CI [   -6.826,    -5.861]  rank-biserial r =  -1.00  (-23.5% of baseline mean)
+  vs NFTSMC   mean diff    -5.206  95% CI [   -5.838,    -4.574]  rank-biserial r =  -1.00  (-20.1% of baseline mean)
+  vs ET-PPC   mean diff     2.293  95% CI [    2.063,     2.523]  rank-biserial r =   1.00  (12.5% of baseline mean)
+
+max|e|/rho
+  vs PID+AW   mean diff     0.004  95% CI [   -0.000,     0.009]  rank-biserial r =   0.22  (1.7% of baseline mean)
+  vs SMC      mean diff    -0.067  95% CI [   -0.079,    -0.056]  rank-biserial r =  -1.00  (-20.6% of baseline mean)
+  vs BS       mean diff    -0.120  95% CI [   -0.128,    -0.111]  rank-biserial r =  -1.00  (-31.6% of baseline mean)
+  vs NFTSMC   mean diff    -0.235  95% CI [   -0.272,    -0.197]  rank-biserial r =  -1.00  (-47.6% of baseline mean)
+  vs ET-PPC   mean diff     0.020  95% CI [    0.015,     0.026]  rank-biserial r =   0.87  (8.6% of baseline mean)
+
+Chattering [N m/s]
+  vs PID+AW   mean diff   -49.935  95% CI [  -63.905,   -35.965]  rank-biserial r =  -0.85  (-2.3% of baseline mean)
+  vs SMC      mean diff -3627.681  95% CI [-3673.287, -3582.075]  rank-biserial r =  -1.00  (-63.5% of baseline mean)
+  vs BS       mean diff  -223.091  95% CI [ -237.190,  -208.992]  rank-biserial r =  -1.00  (-9.7% of baseline mean)
+  vs NFTSMC   mean diff -2511.942  95% CI [-2588.921, -2434.963]  rank-biserial r =  -1.00  (-54.7% of baseline mean)
+  vs ET-PPC   mean diff -1753.210  95% CI [-1766.879, -1739.541]  rank-biserial r =  -1.00  (-45.7% of baseline mean)
