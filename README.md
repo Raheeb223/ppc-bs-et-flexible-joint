@@ -18,10 +18,10 @@ The controller is a cascade with two parts:
 
 | Path | Description |
 |------|-------------|
-| `FJ_PPC_ETC_v2.m` | Complete study: plant, controllers, gain tuning, Monte-Carlo campaign, threshold sweep, funnel-width sweep, narrowest-funnel study, robustness test, statistics and figures. |
+| `FJ_PPC_ETC_v2.m` | Complete study: plant, controllers, gain tuning, Monte-Carlo campaign, threshold sweep, funnel-width sweep, narrowest-funnel studies, robustness test, disturbance test, long-horizon saturation test, statistics and figures. |
 | `verify_numbers.m` | Recomputes every number quoted in the manuscript from the saved results. |
-| `results/` | Saved results of the published run (`gain_tuning.mat`, `mc_results.mat`, `sweep_results.mat`, `funnel_sweep.mat`, `critical_width.mat`, `robust_results.mat`) and the text summaries `gain_tuning.txt`, `summary.txt`, `critical_width.txt` and `robust.txt`. |
-| `results/robustness_protocol.md` | Protocol of the robustness test, written before the test was run. |
+| `results/` | Saved results of the published run (`gain_tuning.mat`, `mc_results.mat`, `sweep_results.mat`, `funnel_sweep.mat`, `critical_width.mat`, `robust_results.mat`) and the text summaries `gain_tuning.txt`, `summary.txt`, `critical_width.txt` and `robust.txt`; results of the later tests (`dist_results.mat`, `critical_width2.mat`, `longsat.mat`) with the summaries `dist.txt`, `critical_width2_pred.txt`, `critical_width2.txt` and `longsat.txt`. |
+| `results/*_protocol.md` | Protocols of the robustness test, the disturbance test, the refined narrowest-funnel study and the long-horizon saturation test, each written before the test was run. |
 | `figures/` | The figures as they appear in the manuscript. |
 
 ## Requirements
@@ -48,6 +48,16 @@ setenv('GAIN_TUNING',''); setenv('CRITW','1'); FJ_PPC_ETC_v2
 % robustness test fixed in advance (about 25 minutes)
 setenv('CRITW',''); setenv('ROBUST','1'); FJ_PPC_ETC_v2
 
+% disturbance test fixed in advance (about 80 minutes)
+setenv('ROBUST',''); setenv('DIST','1'); FJ_PPC_ETC_v2
+
+% refined narrowest funnel: predictions first, then the width grid (about 60 minutes)
+setenv('DIST',''); setenv('CRITW2','pred'); FJ_PPC_ETC_v2
+setenv('CRITW2','grid'); FJ_PPC_ETC_v2
+
+% long-horizon saturation test, 60 s runs (about 30 minutes)
+setenv('CRITW2',''); setenv('LONGSAT','1'); FJ_PPC_ETC_v2
+
 % print every number used in the manuscript
 verify_numbers
 ```
@@ -64,6 +74,9 @@ Optional environment variables:
 | `GAIN_TUNING=1` | Repeat the choice of the bandwidth factors on the 10 tuning trials (`results/gain_tuning.txt`, `figures/fig_gaintuning.png`). |
 | `CRITW=1` | Compare the narrowest funnel predicted by the linearization with simulations (`results/critical_width.txt`, `figures/fig_critwidth.png`). |
 | `ROBUST=1` | Run the robustness test of `results/robustness_protocol.md` (`results/robust.txt`). |
+| `DIST=1` | Run the disturbance test of `results/disturbance_protocol.md` (`results/dist.txt`). |
+| `CRITW2=pred`, `CRITW2=grid` | Refined narrowest funnel of `results/critical_width2_protocol.md`: predictions, then simulations on the width grid (`results/critical_width2.txt`, `figures/fig_critwidth.png`). |
+| `LONGSAT=1` | Run the long-horizon saturation test of `results/longsat_protocol.md` (`results/longsat.txt`). |
 | `FIGDIR` | Output folder for the figures. |
 | `TUNE` | Override parameters, e.g. `TUNE="rhoi=[0.06;0.06]"` for a narrower funnel, or `TUNE="kappa=[1 1 1 1 1 1 1 1]"` to run every controller with its untuned base gains. Separate several overrides with `\|`. |
 
@@ -99,13 +112,15 @@ The update rate is the percentage of sampling instants at which a packet is sent
 
 ## Limits of the guarantee
 
-- **Narrowest funnel.** A linearization of the closed loop gives the narrowest admissible funnel, `rho_c = sqrt(lambda/s_c)`, where `lambda` is the funnel gain and `s_c` the largest funnel stiffness that the drive tolerates (77 N m/rad here, so `rho_c` = 0.051 rad). In six configurations, every trial with a fixed funnel left it below the predicted width, and the observed limits lay 2–25 % above it (`figures/fig_critwidth.png`). Without any torque limit, the controller failed at the same widths: the limit is set by the dynamics of the drive, not by its torque limit.
-- **Saturation.** The guarantee survives saturation with a finite excess, in the widening funnel. In the funnel-width sweep, the widening funnel kept the controller inside the prescribed funnel down to 0.05 rad, where the fixed funnel lost stability in 9 of 10 trials, and kept 9 of 10 trials stable at 0.04 rad. It never acts when no drive saturates (as in the main study), and with gains that are too low it can be harmful.
+- **Narrowest funnel.** A linearization of the closed loop gives the narrowest admissible funnel, `rho_c = sqrt(lambda/s_c)`, where `lambda` is the funnel gain and `s_c` the largest funnel stiffness that the drive tolerates (77 N m/rad here, so `rho_c` = 0.051 rad). In nine configurations, three of them predicted before they were simulated, every trial with a fixed funnel left it below the predicted width, and the observed limits lay 2–25 % above it (`figures/fig_critwidth.png`). A refinement that accounts for the nonlinearity of the funnel closed only a small part of this gap and failed the criterion fixed in advance (`results/critical_width2.txt`). Without any torque limit, the controller failed at the same widths: the limit is set by the dynamics of the drive, not by its torque limit.
+- **Saturation.** The guarantee survives saturation with a finite excess, in the widening funnel. In the funnel-width sweep, the widening funnel kept the controller inside the prescribed funnel down to 0.05 rad, where the fixed funnel lost stability in 9 of 10 trials, and kept 9 of 10 trials stable at 0.04 rad. It never acts when no drive saturates (as in the main study), and with gains that are too low it can be harmful. Below the critical width, the prescribed funnel cannot be recovered robustly: in runs of 60 s at 0.040 and 0.045 rad, the drives saturated again and again, and the error left the prescribed funnel in 19 of 20 trials (`results/longsat.txt`).
 - **Robustness test.** In a robustness test fixed in advance (`results/robustness_protocol.md`), with the payload x1.5 or x2, the stiffness -20 % or +20 %, or the reference 1.25 or 1.5 times faster, the proposed controller never left the funnel in 120 trials, even with the payload and the stiffness outside its projection sets. PID+AW, BS and ET-PPC did not leave it either and remained as accurate or more accurate; SMC, NFTSMC and the controller without adaptation failed under the payload changes (`results/robust.txt`).
+- **Disturbance test.** In a second test fixed in advance (`results/disturbance_protocol.md`), torque pulses and load steps of 2.5–30 N m on the links pushed the error toward the funnel boundary. Under load steps of 10 and 15 N m, the proposed controller left the funnel in 3 and 11 of 20 trials, against 8 and 19 for PID+AW and 12 and 20 for BS. Under 20 N m and more, it lost stability in most trials, whereas PID+AW and BS degraded gradually (`results/dist.txt`).
 
 ## Limitations
 
-- The predicted narrowest funnel is a necessary condition only. Theorem 3 assumes that the saturation excess is finite; that the widening funnel ensures this is shown numerically, and with gains that are too low, the widening funnel can be harmful.
+- The predicted narrowest funnel is a necessary condition only. Theorem 3 assumes that the saturation excess is finite (or, by Corollary 1, that the saturated time is short); that the widening funnel ensures this above the critical width is shown numerically, and with gains that are too low, the widening funnel can be harmful.
+- Disturbances that exceed what the drives can reject make the proposed controller lose stability, whereas the tuned PID+AW and BS controllers degrade gradually.
 - With all gains tuned by the same procedure, ET-PPC and PID+AW are about 10 % more accurate than the proposed controller, and the proposed trigger reduces the transmissions of PID+AW as much as its own (`figures/fig_tradeoff.png`). The tuning varies one bandwidth factor per controller (`figures/fig_gaintuning.png`).
 - With a fixed funnel, at a final width of 0.05 rad or less, both prescribed-performance controllers left the funnel in all 40 trials of the funnel-width sweep, whereas the tuned PID+AW, SMC and BS controllers stayed inside every funnel tested (`figures/fig_funnelsweep.png`).
 - The payload and stiffness estimates are bounded but do not, in general, converge to the true values, because the reference is not persistently exciting.

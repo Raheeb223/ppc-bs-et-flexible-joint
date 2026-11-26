@@ -14,6 +14,10 @@ octave-workspace
 !results/gain_tuning.mat
 !results/critical_width.mat
 !results/robust_results.mat
+!results/dist_results.mat
+!results/critical_width2.mat
+!results/critical_width2_pred.mat
+!results/longsat.mat
 
 # Logs and debugging output
 results/*.log

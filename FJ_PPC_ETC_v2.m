@@ -56,6 +56,15 @@ end
 if strcmp(getenv('ROBUST'),'1')        % robustness test (protocol: results/robustness_protocol.md)
     robustness_test(S, RESDIR); return
 end
+if strcmp(getenv('DIST'),'1')          % disturbance stress test (protocol: results/disturbance_protocol.md)
+    disturbance_test(S, RESDIR); return
+end
+if strcmp(getenv('LONGSAT'),'1')       % long-horizon saturation test (protocol: results/longsat_protocol.md)
+    longsat_test(S, RESDIR); return
+end
+if ~isempty(getenv('CRITW2'))          % refined critical width: CRITW2=pred, then CRITW2=grid
+    critical_width2(S, RESDIR, getenv('CRITW2')); return
+end
 if strcmp(getenv('CRITW'),'1')         % critical funnel width: linearization vs. simulation
     critical_width(S, RESDIR, FIGDIR); return
 end
@@ -71,7 +80,9 @@ if strcmp(getenv('FIGS_ONLY'),'1')     % redraw figures from saved results
     if exist(fullfile(RESDIR,'gain_tuning.mat'),'file')
         draw_gaintuning(load(fullfile(RESDIR,'gain_tuning.mat')), names, FIGDIR);
     end
-    if exist(fullfile(RESDIR,'critical_width.mat'),'file')
+    if exist(fullfile(RESDIR,'critical_width2.mat'),'file')
+        draw_critwidth(load(fullfile(RESDIR,'critical_width2.mat')), FIGDIR);
+    elseif exist(fullfile(RESDIR,'critical_width.mat'),'file')
         draw_critwidth(load(fullfile(RESDIR,'critical_width.mat')), FIGDIR);
     end
     fprintf('Figures redrawn in %s\n', FIGDIR);
@@ -253,6 +264,8 @@ function S = setup()
     % sensing
     S.qn = 0.005; S.thn = 0.0005; S.vqn = 0.002; S.vthn = 0.0005; S.lp_v = 0.60;
     S.dist_amp = 2.0; S.dist_freqs = [2 5 8]; S.dist_phases = [0 pi/3 pi/6];
+    % extra torque pulse on the links (disturbance stress test; 0 = off)
+    S.dp_amp = 0; S.dp_dur = 0.05;
     % optional overrides for tuning: env TUNE="field=[v1;v2]|field=v"
     S = apply_overrides(S);
     S.kappa(7) = S.kappa(1);                 % the ablation keeps the gains of the proposed controller
@@ -471,6 +484,173 @@ function robustness_test(S, RESDIR)
     fclose(fid);
 end
 
+function disturbance_test(S, RESDIR)
+    % Disturbance stress test fixed in advance (results/disturbance_protocol.md):
+    % torque pulse (50 ms) or load step (1 s) of amplitude A on both links,
+    % random signs and onset in [4,10] s, seeds 6001-6020, nominal gains.
+    amps = [2.5 5 10 15 20 30]; durs = [0.05 1.0]; dnames = {'Pulse','Step'};
+    conds = cell(0,3);
+    for d = 1:2, for a = amps, conds(end+1,:) = {sprintf('%s %4.1f Nm', dnames{d}, a), a, durs(d)}; end, end %#ok<AGROW>
+    runs = sweep_runs();
+    NT = 20; nc = size(conds,1); nr = size(runs,1);
+    Z = zeros(nc, nr);
+    DB = struct('LEFT',Z,'DIV',Z,'PEAK',Z,'RMSE',Z,'SAT',Z,'ETAMAX',Z,'LEFTW',Z);
+    for ic = 1:nc
+        Sc = S; Sc.dp_amp = conds{ic,2}; Sc.dp_dur = conds{ic,3};
+        Q = zeros(NT, nr, 7);
+        parfor tr = 1:NT
+            TR = make_trial(Sc, 6000+tr); row = zeros(nr, 7);
+            for r = 1:nr
+                L = sim_ctrl(runs{r,1}, Sc, TR, runs{r,2});
+                dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+                lf = dv || any(any(abs(L.e) >= Sc.RHO1));
+                lw = dv || any(any(abs(L.e) >= Sc.RHO1 + L.chi));
+                pk = max(max(abs(L.e)./Sc.RHO1)); if ~isfinite(pk), pk = Inf; end
+                row(r,:) = [lf, dv, pk, rmse_sum(L), 100*mean(L.sat), max(L.chi(:)), lw];
+            end
+            Q(tr,:,:) = row;
+        end
+        for r = 1:nr
+            m = squeeze(Q(:,r,:)); ok = m(:,2) == 0;
+            DB.LEFT(ic,r) = sum(m(:,1)); DB.DIV(ic,r) = sum(m(:,2)); DB.PEAK(ic,r) = median(m(:,3));
+            if any(ok), DB.RMSE(ic,r) = mean(m(ok,4)); DB.ETAMAX(ic,r) = max(m(ok,6));
+            else, DB.RMSE(ic,r) = NaN; DB.ETAMAX(ic,r) = NaN; end
+            DB.SAT(ic,r) = mean(m(:,5)); DB.LEFTW(ic,r) = sum(m(:,7));
+        end
+        fprintf('  disturbance: %s done\n', conds{ic,1});
+    end
+    save(fullfile(RESDIR,'dist_results.mat'), 'DB', 'conds', 'runs', 'NT', 'amps', 'durs');
+    fid = fopen(fullfile(RESDIR,'dist.txt'),'w');
+    o2(fid, 'Disturbance stress test (protocol in disturbance_protocol.md), %d trials per condition, seeds 6001-%d\n', NT, 6000+NT);
+    f = {'LEFT','left the funnel (trials)','%12d'; 'DIV','diverged (trials)','%12d'; ...
+         'PEAK','median peak max|e|/rho','%12.2f'; 'RMSE','RMSE sum, kept trials [mrad]','%12.1f'; ...
+         'SAT','saturated samples [%]','%12.2f'; 'ETAMAX','max widening [mrad]','%12.1f'; ...
+         'LEFTW','left the widened funnel (trials)','%12d'};
+    for k = 1:size(f,1)
+        o2(fid, '\n%s\n%-16s', f{k,2}, ''); o2(fid, '%20s', runs{:,3}); o2(fid, '\n');
+        X = DB.(f{k,1}); if any(strcmp(f{k,1},{'RMSE','ETAMAX'})), X = 1e3*X; end
+        for ic = 1:nc
+            o2(fid, '%-16s', conds{ic,1}); o2(fid, strrep(f{k,3},'12','20'), X(ic,:)); o2(fid, '\n');
+        end
+    end
+    fclose(fid);
+end
+
+function longsat_test(S, RESDIR)
+    % Long-horizon saturation test (protocol: results/longsat_protocol.md):
+    % 60 s runs, widening and fixed funnel, rho_inf below and above rho_c.
+    S.T = 60; S.t = 0:S.Ts:S.T; S.N = numel(S.t); S = set_reference(S);
+    rg = [0.040 0.045 0.055 0.070 0.080]; NT = 10; runs = {struct(), 'widening'; struct('aw',0), 'fixed'};
+    LS = struct();
+    for g = 1:numel(rg)
+        Sg = set_funnel(S, rg(g)*[1;1]);
+        for r = 1:2
+            Q = zeros(NT, 8); opt = runs{r,1};
+            parfor tr = 1:NT
+                L = sim_ctrl(1, Sg, make_trial(Sg, 7000+tr), opt);
+                st = find(L.sat); late = any(st >= find(Sg.t >= 40, 1));
+                if isempty(st), nep = 0; tl = 0; else, nep = 1 + sum(diff(st) > 500); tl = Sg.t(st(end)); end
+                dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+                lf = dv || any(any(abs(L.e) >= Sg.RHO1));
+                lw = dv || any(any(abs(L.e) >= Sg.RHO1 + L.chi));
+                Q(tr,:) = [late, max(L.chi(:,end)) > 1e-6, nep, tl, lf, lw, dv, 100*mean(L.sat)];
+            end
+            LS(g,r).Q = Q;
+            fprintf('  longsat rho_inf=%.3f %s: late sat %d/%d, eta(T)>0 %d, episodes %g, last sat %.1f s, left %d, left widened %d, diverged %d\n', ...
+                rg(g), runs{r,2}, sum(Q(:,1)), NT, sum(Q(:,2)), median(Q(:,3)), median(Q(:,4)), sum(Q(:,5)), sum(Q(:,6)), sum(Q(:,7)));
+        end
+    end
+    save(fullfile(RESDIR,'longsat.mat'), 'LS', 'rg', 'runs', 'NT');
+    fid = fopen(fullfile(RESDIR,'longsat.txt'),'w');
+    o2(fid, 'Long-horizon saturation test (protocol in longsat_protocol.md), 60 s, %d trials, seeds 7001-%d\n', NT, 7000+NT);
+    o2(fid, '%-8s %-9s %9s %9s %9s %10s %6s %8s %6s %7s\n', 'rho_inf', 'funnel', 'sat>=40s', 'eta(T)>0', 'episodes', 'last sat', 'left', 'left w.', 'div.', 'sat %');
+    for g = 1:numel(rg)
+        for r = 1:2
+            Q = LS(g,r).Q;
+            o2(fid, '%-8.3f %-9s %9d %9d %9g %9.1fs %6d %8d %6d %7.2f\n', rg(g), runs{r,2}, sum(Q(:,1)), sum(Q(:,2)), ...
+                median(Q(:,3)), median(Q(:,4)), sum(Q(:,5)), sum(Q(:,6)), sum(Q(:,7)), mean(Q(:,8)));
+        end
+    end
+    fclose(fid);
+end
+
+function cfgs = critw2_cfgs(S)
+    % configurations of the refined critical-width study (critical_width2_protocol.md):
+    % the six of the original study, then three new ones
+    cfgs = {'Proposed', 1, struct(); 'Proposed, \Lambda/2', 1, struct('lam',S.lam/2); ...
+            'Proposed, k_p = 225', 1, struct('kp',225,'kv',30); 'Proposed, k_p = 900', 1, struct('kp',900,'kv',60); ...
+            'ET-PPC', 6, struct(); 'Proposed, no torque limit', 1, struct('umax',1e9); ...
+            'Proposed, \Lambda x2', 1, struct('lam',2*S.lam); 'Proposed, k_1 = 4', 1, struct('k1',[4;4]); ...
+            'Proposed, \omega_f = 40', 1, struct('wf',40)};
+end
+
+function Si = apply_cfg(S, f)
+    Si = S; fn = fieldnames(f);
+    for k = 1:numel(fn), Si.(fn{k}) = f.(fn{k}); end
+end
+
+function critical_width2(S, RESDIR, stage)
+    % Refined narrowest funnel (protocol: results/critical_width2_protocol.md).
+    % stage 'pred': predictions only (written before any grid simulation);
+    % stage 'grid': fixed-funnel simulations on the fine width grid.
+    cfgs = critw2_cfgs(S); nc = size(cfgs,1); NT = 10; rref = 0.08;
+    rg = 0.030:0.005:0.110;
+    hfun = @(x) (1 + 2*x.*atanh(x))./(1 - x.^2).^2; mfun = @(x) 1 - 2*x.*atanh(x);
+    if strcmp(stage,'pred')
+        P1 = zeros(nc,1); P2 = P1; EREF = cell(nc,1);
+        for i = 1:nc
+            Si = apply_cfg(S, cfgs{i,3}); Sr = set_funnel(Si, rref*[1;1]);
+            E = cell(1,NT);
+            parfor tr = 1:NT
+                L = sim_ctrl(cfgs{i,2}, Sr, make_trial(Sr, 5000+tr), struct('aw',0));
+                E{tr} = abs(L.e(:, Sr.t >= 2));
+            end
+            Ea = [E{:}]; EREF{i} = Ea;
+            gf = @(r) [mean(hfun(min(Ea./r, 0.999)), 2), mean(mfun(min(Ea./r, 0.999)), 2)];
+            P1(i) = predicted_width(Si, cfgs{i,2});
+            P2(i) = predicted_width(Si, cfgs{i,2}, gf);
+            fprintf('  %-28s rho* = %.4f   rho*_2 = %.4f   (rms|e| at 0.08: %.1f / %.1f mrad)\n', ...
+                strrep(cfgs{i,1},'\',''), P1(i), P2(i), 1e3*sqrt(mean(Ea.^2,2)));
+        end
+        save(fullfile(RESDIR,'critical_width2_pred.mat'), 'P1', 'P2', 'cfgs', 'rref');
+        fid = fopen(fullfile(RESDIR,'critical_width2_pred.txt'),'w');
+        fprintf(fid, 'Refined narrowest funnel: predictions, computed before the grid simulations (%s)\n', datestr(now));
+        fprintf(fid, '%-28s %9s %9s\n', 'configuration', 'rho*', 'rho*_2');
+        for i = 1:nc, fprintf(fid, '%-28s %9.4f %9.4f\n', strrep(cfgs{i,1},'\',''), P1(i), P2(i)); end
+        fclose(fid); return
+    end
+    PR = load(fullfile(RESDIR,'critical_width2_pred.mat'));
+    [ii, jj, tt] = ndgrid(1:nc, 1:numel(rg), 1:NT); ii = ii(:); jj = jj(:); tt = tt(:);
+    V = zeros(numel(ii),1);
+    parfor q = 1:numel(ii)
+        Sq = set_funnel(apply_cfg(S, cfgs{ii(q),3}), rg(jj(q))*[1;1]);
+        L = sim_ctrl(cfgs{ii(q),2}, Sq, make_trial(Sq, 5000+tt(q)), struct('aw',0));
+        V(q) = ~all(isfinite(L.e(:))) || any(any(abs(L.e) >= Sq.RHO1));
+    end
+    OUT = zeros(nc, numel(rg));
+    for i = 1:nc, for j = 1:numel(rg), OUT(i,j) = sum(V(ii==i & jj==j)); end, end
+    W = NaN(nc,1);
+    for i = 1:nc
+        j = find(cumsum(OUT(i,end:-1:1)) > 0, 1);       % first failing width, counted from the widest
+        if isempty(j), W(i) = rg(1); elseif j > 1, W(i) = rg(end-j+2); end
+    end
+    E1 = (PR.P1 - W)./W; E2 = (PR.P2 - W)./W;
+    save(fullfile(RESDIR,'critical_width2.mat'), 'OUT', 'rg', 'cfgs', 'NT', 'W', 'E1', 'E2', 'PR');
+    fid = fopen(fullfile(RESDIR,'critical_width2.txt'),'w');
+    o2(fid, 'Refined narrowest funnel (protocol in critical_width2_protocol.md); fixed funnel, seeds 5001-%d\n', 5000+NT);
+    o2(fid, 'Trials (of %d) that left the funnel\n%-28s', NT, 'rho_inf'); o2(fid, '%6.3f', rg); o2(fid, '\n');
+    for i = 1:nc, o2(fid, '%-28s', strrep(cfgs{i,1},'\','')); o2(fid, '%6d', OUT(i,:)); o2(fid, '\n'); end
+    o2(fid, '\n%-28s %9s %9s %16s %9s %9s\n', 'configuration', 'rho*', 'rho*_2', 'observed', 'err rho*', 'err rho*_2');
+    for i = 1:nc
+        o2(fid, '%-28s %9.4f %9.4f    (%.3f, %.3f] %8.1f%% %8.1f%%\n', strrep(cfgs{i,1},'\',''), PR.P1(i), PR.P2(i), ...
+            W(i)-0.005, W(i), 100*E1(i), 100*E2(i));
+    end
+    o2(fid, '\nMean |error|, all nine: rho* %.1f %%, rho*_2 %.1f %%\n', 100*mean(abs(E1)), 100*mean(abs(E2)));
+    o2(fid, 'New configurations (7-9) within 10 %% of w: rho* %d of 3, rho*_2 %d of 3\n', ...
+        sum(abs(E1(7:9)) <= 0.10), sum(abs(E2(7:9)) <= 0.10));
+    fclose(fid);
+end
+
 function critical_width(S, RESDIR, FIGDIR)
     % Narrowest funnel: prediction from the linearized closed loop (Proposition 1)
     % against simulations with a fixed funnel (validation seeds 5001-5010).
@@ -523,36 +703,47 @@ function draw_critwidth(C, FIGDIR)
     % configuration; dashed line: width predicted by the linearization
     set(groot,'defaultAxesFontSize',8,'defaultTextFontSize',8,'defaultLineLineWidth',1.1, ...
         'defaultAxesFontName','Helvetica','defaultLegendFontSize',8,'defaultAxesTickDir','out');
-    nc = size(C.cfgs,1); f = newfig(17.0, 8.6);
-    tl = tiledlayout(f, 2, ceil(nc/2), 'TileSpacing','compact','Padding','compact');
+    if isfield(C,'PR'), C.PRED = C.PR.P1; end           % nine configurations (CRITW2)
+    nc = size(C.cfgs,1); nr = 2 + (nc > 6); ncol = ceil(nc/nr); f = newfig(17.0, 4.3*nr);
+    tl = tiledlayout(f, nr, ncol, 'TileSpacing','compact','Padding','compact');
     for i = 1:nc
         nexttile(tl); hold on; box on; grid on;
         bar(1e3*C.rg, C.OUT(i,:), 0.8, 'FaceColor', [.45 .45 .45], 'EdgeColor', 'none');
         xline(1e3*C.PRED(i), 'k--', 'LineWidth', 1.3);
         xlim([1e3*C.rg(1)-4 1e3*C.rg(end)+4]); ylim([0 C.NT+0.5]);
-        title(sprintf('(%s) %s', char('a'+i-1), C.cfgs{i,1}), 'FontWeight','normal');
-        if mod(i-1, ceil(nc/2)) == 0, ylabel(sprintf('Trials outside funnel (of %d)', C.NT)); end
-        if i > ceil(nc/2), xlabel('Final funnel width \rho_\infty (mrad)'); end
+        tt = C.cfgs{i,1}; if i > 6, tt = [tt ' (new)']; end
+        title(sprintf('(%s) %s', char('a'+i-1), tt), 'FontWeight','normal');
+        if mod(i-1, ncol) == 0, ylabel(sprintf('Trials outside (of %d)', C.NT)); end
+        if i > (nr-1)*ncol, xlabel('Final funnel width \rho_\infty (mrad)'); end
     end
     savefig_png(f, fullfile(FIGDIR, 'fig_critwidth.png'));
 end
 
-function rc = predicted_width(S, c)
+function rc = predicted_width(S, c, gf)
     % smallest final width rho_inf for which the linearization stays stable in
-    % every payload phase of the nominal schedule, at the worst link-2 angle
+    % every payload phase of the nominal schedule, at the worst link-2 angle;
+    % optional gf: incremental-gain factors (refined prediction, CRITW2)
     phases = [0 3; 3 7; 7 10; 10 S.T]; mps = [0 0.8 1.5 1.1];
     q2g = linspace(-0.8, 0.8, 9); rc = 0;
     for j = 1:4
         rj = 0;
-        for q2 = q2g, rj = max(rj, crit_rho(S, c, mps(j), [0; q2])); end
+        for q2 = q2g
+            if nargin < 3, rj = max(rj, crit_rho(S, c, mps(j), [0; q2]));
+            else, rj = max(rj, crit_rho(S, c, mps(j), [0; q2], gf)); end
+        end
         te = phases(j,2); E = exp(-S.ell(1)*te);       % funnel at the end of the phase
         rc = max(rc, (rj - S.rho0(1)*E)/(1 - E));      % rho(te) >= rj
     end
 end
 
-function rc = crit_rho(S, c, mp, q)
-    % largest width at which the linearized closed loop is unstable (bisection)
-    f = @(r) max(real(eig(lin_A(S, c, mp, r, q))));
+function rc = crit_rho(S, c, mp, q, gf)
+    % largest width at which the linearized closed loop is unstable (bisection);
+    % optional gf(r) -> [h; m] (2x2): incremental-gain factors at width r
+    if nargin < 5
+        f = @(r) max(real(eig(lin_A(S, c, mp, r, q))));
+    else
+        f = @(r) max(real(eig(lin_A_gf(S, c, mp, r, q, gf(r)))));
+    end
     lo = 0.005; hi = 0.5;
     if f(hi) > 0, rc = NaN; return; end
     if f(lo) <= 0, rc = 0; return; end
@@ -565,17 +756,26 @@ function A = lin_A(S, c, mp, rho, q)
     % rho, exact stiffness, payload estimate converged, no noise, no
     % disturbance, continuous transmission, no saturation).
     % State per joint: e, de, theta, dtheta, delta_f, ddelta_f, u_a.
+    A = lin_A_gf(S, c, mp, rho, q, ones(2,2));
+end
+
+function A = lin_A_gf(S, c, mp, rho, q, HM)
+    % As lin_A, with the incremental gains at a normalized error xi ~= 0:
+    % funnel stiffness Lam*h(xi)/rho^2 and position gain K1*m(xi), where
+    % h = (1 + 2 xi atanh xi)/(1 - xi^2)^2 and m = 1 - 2 xi atanh xi.
+    % HM = [h, m] (2x2, one row per joint); HM = ones gives lin_A (xi = 0).
     S = scale_gains(S, c, S.kappa(c)); P = S.P;
     M = robot_dynamics(q, [0;0], P.m1, P.m2+mp, P); n = 2; I = eye(n);
     K = diag(S.K0); J = diag(S.Jm); b = diag(S.B0); B = diag(S.Bm);
+    H = HM(:,1); Mf = HM(:,2);
     switch c
         case 1   % proposed: tau* = Mh*dalpha + B dq - Lam R eps - kap Mh z
-            Mh = M; K1 = diag(S.k1); Sf = diag(S.lam)/rho^2;
+            Mh = M; K1 = diag(S.k1.*Mf); Sf = diag(S.lam.*H)/rho^2;
             Te = -(Sf + S.kap2*Mh*K1); Tv = -(Mh*K1 + S.kap2*Mh - b);
             Ae = -(Mh\Sf + S.kap2*K1); Av = -(K1 + S.kap2*I);
         case 6   % ET-PPC: a = -R eps - K2p z - kd de, tau* = Mnom a + B dq
             Mh = robot_dynamics(q, [0;0], P.m1, P.m2, P);
-            ae = -(I/rho^2 + diag(S.K2p.*S.K1p)); av = -(diag(S.K2p) + S.kd_p*I);
+            ae = -(diag(H)/rho^2 + diag(S.K2p.*S.K1p.*Mf)); av = -(diag(S.K2p) + S.kd_p*I);
             Te = Mh*ae; Tv = Mh*av + b; Ae = ae; Av = av;
     end
     ie = 1:n; iv = n+(1:n); it = 2*n+(1:n); iw = 3*n+(1:n); id = 4*n+(1:n); idd = 5*n+(1:n); iu = 6*n+(1:n);
@@ -618,6 +818,12 @@ function TR = make_trial(S, seed)
     TR.MP = S.cond_mp*pl*S.mp_nom(S.t);
     TR.TD = zeros(2,S.N);
     for i = 1:3, TR.TD = TR.TD + (damp/3)*sin(2*pi*S.dist_freqs(i)*S.t+ph(i)).*[1;1]; end
+    if S.dp_amp > 0                          % disturbance stress test: separate stream, other draws unchanged
+        rp = RandStream('mt19937ar','Seed',seed+777);
+        sg = 2*(rand(rp,2,1) > 0.5) - 1; t0 = 4 + 6*rand(rp);
+        TR.TD = TR.TD + S.dp_amp*sg.*(S.t >= t0 & S.t < t0 + S.dp_dur);
+        TR.dp_t0 = t0; TR.dp_sg = sg;
+    end
     TR.x0 = [0.08;-0.08;0;0;0.08;-0.08;0;0]+0.02*(2*rand(rs,8,1)-1);
     TR.x0(5:6) = TR.x0(1:2);                 % motors start aligned with links
     TR.NQ  = S.qn*randn(rs,2,S.N);  TR.NVQ  = S.vqn*randn(rs,2,S.N);

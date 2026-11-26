@@ -1,0 +1,106 @@
+Disturbance stress test (protocol in disturbance_protocol.md), 20 trials per condition, seeds 6001-6020
+
+left the funnel (trials)
+                            Proposed Prop., fixed funnel              PID+AW                 SMC                  BS              NFTSMC              ET-PPC              MF-PPC           No adapt.
+Pulse  2.5 Nm                      0                   0                   0                   0                   0                   1                   0                  20                   0
+Pulse  5.0 Nm                      0                   0                   0                   0                   0                   3                   0                  20                   2
+Pulse 10.0 Nm                      3                   8                   3                   7                   4                  11                   6                  20                   7
+Pulse 15.0 Nm                      8                  15                   8                   8                   8                  18                   8                  20                   8
+Pulse 20.0 Nm                     16                  20                  19                  20                  18                  20                  19                  20                  17
+Pulse 30.0 Nm                     20                  20                  20                  20                  20                  20                  20                  20                  20
+Step  2.5 Nm                       0                   0                   0                   1                   0                   3                   0                  20                   2
+Step  5.0 Nm                       0                   0                   0                   6                   0                  14                   0                  20                   4
+Step 10.0 Nm                       3                   8                   8                  20                  12                  20                   6                  20                  13
+Step 15.0 Nm                      11                  18                  19                  20                  20                  20                   8                  20                  14
+Step 20.0 Nm                      20                  20                  20                  20                  20                  20                  19                  20                  19
+Step 30.0 Nm                      20                  20                  20                  20                  20                  20                  20                  20                  20
+
+diverged (trials)
+                            Proposed Prop., fixed funnel              PID+AW                 SMC                  BS              NFTSMC              ET-PPC              MF-PPC           No adapt.
+Pulse  2.5 Nm                      0                   0                   0                   0                   0                   0                   0                  18                   0
+Pulse  5.0 Nm                      0                   0                   0                   0                   0                   0                   0                  20                   0
+Pulse 10.0 Nm                      0                   7                   0                   0                   0                   0                   3                  19                   3
+Pulse 15.0 Nm                      1                  15                   0                   0                   0                   0                   2                  19                   3
+Pulse 20.0 Nm                      8                  20                   0                   0                   0                   0                   7                  19                  10
+Pulse 30.0 Nm                     17                  20                   0                   0                   0                   5                   8                  18                  15
+Step  2.5 Nm                       0                   0                   0                   0                   0                   0                   0                  18                   0
+Step  5.0 Nm                       0                   0                   0                   0                   0                   5                   0                  19                   1
+Step 10.0 Nm                       0                   8                   0                   0                   0                  20                   1                  18                   7
+Step 15.0 Nm                       6                  18                   0                   5                   0                  20                   4                  19                  11
+Step 20.0 Nm                      11                  19                   0                  12                   0                  20                   9                  19                  15
+Step 30.0 Nm                      20                  20                   0                  20                   0                  20                  10                  19                  20
+
+median peak max|e|/rho
+                            Proposed Prop., fixed funnel              PID+AW                 SMC                  BS              NFTSMC              ET-PPC              MF-PPC           No adapt.
+Pulse  2.5 Nm                   0.27                0.27                0.27                0.34                0.38                0.46                0.26               15.05                0.57
+Pulse  5.0 Nm                   0.33                0.33                0.30                0.44                0.43                0.66                0.28               15.34                0.60
+Pulse 10.0 Nm                   0.58                0.58                0.57                0.60                0.61                1.13                0.52               15.97                0.88
+Pulse 15.0 Nm                   0.85               26.06                0.86                0.90                0.91                1.48                0.78               15.98                0.94
+Pulse 20.0 Nm                   1.08               29.10                1.16                1.24                1.20                2.05               11.20               16.26              243.24
+Pulse 30.0 Nm                1565.21               28.48                1.75                1.93                1.80                4.05               11.71               16.22             1377.12
+Step  2.5 Nm                    0.29                0.29                0.29                0.35                0.41                0.52                0.26               16.43                0.56
+Step  5.0 Nm                    0.40                0.40                0.44                0.64                0.60                2.52                0.30               17.11                0.60
+Step 10.0 Nm                    0.71                0.64                0.76                3.90                1.03               44.50                0.53               16.43                1.11
+Step 15.0 Nm                    1.02               31.86                1.11                8.33                1.47              126.31                0.78               15.33              482.59
+Step 20.0 Nm                  579.48               33.72                1.46               13.02                1.90              221.59               12.21               17.18             1391.49
+Step 30.0 Nm                 1983.55              189.35                2.17               22.15                2.78              362.65               12.52               16.82             1973.93
+
+RMSE sum, kept trials [mrad]
+                            Proposed Prop., fixed funnel              PID+AW                 SMC                  BS              NFTSMC              ET-PPC              MF-PPC           No adapt.
+Pulse  2.5 Nm                   20.8                20.8                19.0                22.1                27.8                27.2                18.8               518.2                37.9
+Pulse  5.0 Nm                   21.0                21.0                19.2                22.6                27.9                29.7                19.0                 NaN                38.9
+Pulse 10.0 Nm                   21.7                40.2                19.8                23.6                28.4                35.8                55.6               477.4                40.0
+Pulse 15.0 Nm                   23.0                22.2                20.7                25.7                29.1                48.3               120.7               544.3                41.2
+Pulse 20.0 Nm                   22.8                 NaN                21.9                29.4                30.1                76.0               317.5               538.8                43.1
+Pulse 30.0 Nm                   24.0                 NaN                25.1                45.7                33.2               140.4               314.9               507.2                42.6
+Step  2.5 Nm                    21.1                21.1                20.3                23.2                29.2                37.6                19.1               560.1                38.7
+Step  5.0 Nm                    22.2                22.2                23.6                32.8                33.0                79.0                20.2               536.0                39.1
+Step 10.0 Nm                    29.9                26.5                33.0               134.7                43.8                 NaN                91.5               519.8                42.9
+Step 15.0 Nm                    37.5                28.0                44.0               257.5                56.4                 NaN               103.9               543.8                46.5
+Step 20.0 Nm                    48.0               248.1                55.6               326.3                69.8                 NaN               324.8               541.9                54.0
+Step 30.0 Nm                     NaN                 NaN                80.4                 NaN                98.6                 NaN               375.9               563.9                 NaN
+
+saturated samples [%]
+                            Proposed Prop., fixed funnel              PID+AW                 SMC                  BS              NFTSMC              ET-PPC              MF-PPC           No adapt.
+Pulse  2.5 Nm                   0.00                0.00                0.00                6.30                0.00                4.22                0.20               97.15                0.00
+Pulse  5.0 Nm                   0.00                0.00                0.00                6.27                0.00                4.24                0.21               97.15                0.02
+Pulse 10.0 Nm                   0.03               14.47                0.00                6.23                0.00                4.25               10.32               97.15                0.31
+Pulse 15.0 Nm                   0.20               28.09                0.00                6.23                0.00                4.19               14.70               97.15                0.33
+Pulse 20.0 Nm                   1.04               42.41                0.00                6.28                0.02                4.27               40.50               97.15                1.19
+Pulse 30.0 Nm                   1.83               42.50                0.14                6.32                0.16                4.35               42.57               97.15                1.66
+Step  2.5 Nm                    0.00                0.00                0.00                6.25                0.00                4.23                0.21               97.15                0.01
+Step  5.0 Nm                    0.00                0.00                0.00                6.14                0.00                4.15                0.22               97.15                0.10
+Step 10.0 Nm                    0.05               14.74                0.00                5.99                0.00                3.64               10.40               97.15                0.66
+Step 15.0 Nm                    0.67               37.51                0.00                5.68                0.01                3.37               14.85               97.15                1.07
+Step 20.0 Nm                    1.06               42.34                0.04                5.31                0.05                3.23               40.53               97.15                1.33
+Step 30.0 Nm                    1.83               42.50                0.64                4.84                0.70                3.72               42.57               97.15                1.75
+
+max widening [mrad]
+                            Proposed Prop., fixed funnel              PID+AW                 SMC                  BS              NFTSMC              ET-PPC              MF-PPC           No adapt.
+Pulse  2.5 Nm                    0.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                19.2
+Pulse  5.0 Nm                    0.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                 NaN                80.0
+Pulse 10.0 Nm                   80.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                80.0
+Pulse 15.0 Nm                   80.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                80.0
+Pulse 20.0 Nm                   80.0                 NaN                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                80.0
+Pulse 30.0 Nm                   80.0                 NaN                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                80.0
+Step  2.5 Nm                     0.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                80.0
+Step  5.0 Nm                     0.3                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                 0.0                80.0
+Step 10.0 Nm                    80.0                 0.0                 0.0                 0.0                 0.0                 NaN                 0.0                 0.0                80.0
+Step 15.0 Nm                    80.0                 0.0                 0.0                 0.0                 0.0                 NaN                 0.0                 0.0                80.0
+Step 20.0 Nm                    80.0                 0.0                 0.0                 0.0                 0.0                 NaN                 0.0                 0.0                80.0
+Step 30.0 Nm                     NaN                 NaN                 0.0                 NaN                 0.0                 NaN                 0.0                 0.0                 NaN
+
+left the widened funnel (trials)
+                            Proposed Prop., fixed funnel              PID+AW                 SMC                  BS              NFTSMC              ET-PPC              MF-PPC           No adapt.
+Pulse  2.5 Nm                      0                   0                   0                   0                   0                   1                   0                  20                   0
+Pulse  5.0 Nm                      0                   0                   0                   0                   0                   3                   0                  20                   0
+Pulse 10.0 Nm                      0                   8                   3                   7                   4                  11                   6                  20                   3
+Pulse 15.0 Nm                      1                  15                   8                   8                   8                  18                   8                  20                   3
+Pulse 20.0 Nm                      8                  20                  19                  20                  18                  20                  19                  20                  10
+Pulse 30.0 Nm                     17                  20                  20                  20                  20                  20                  20                  20                  15
+Step  2.5 Nm                       0                   0                   0                   1                   0                   3                   0                  20                   0
+Step  5.0 Nm                       0                   0                   0                   6                   0                  14                   0                  20                   1
+Step 10.0 Nm                       0                   8                   8                  20                  12                  20                   6                  20                   7
+Step 15.0 Nm                       6                  18                  19                  20                  20                  20                   8                  20                  11
+Step 20.0 Nm                      11                  20                  20                  20                  20                  20                  19                  20                  15
+Step 30.0 Nm                      20                  20                  20                  20                  20                  20                  20                  20                  20
