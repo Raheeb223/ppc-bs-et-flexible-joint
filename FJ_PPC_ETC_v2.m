@@ -13,6 +13,9 @@
 %    max|Khat - Khat_k| >= dK (needed in the proof; rarely the only cause of an event)
 %  * joint-drive servo with a 2nd-order command filter on the deflection
 %    (replaces steps 3-4 of conventional flexible-joint backstepping)
+%  * widening funnel (Theorem 3): rho_a = rho + eta, eta grows with the
+%    torque excess reported by a saturated drive and shrinks back afterwards;
+%    without saturation it is exactly zero
 %
 % Evaluation:
 %  * the SAME drive servo, 4 ms actuator lag and noise for every controller
@@ -20,14 +23,19 @@
 %    bandwidth is scaled by a factor kappa (each gain times kappa^n, n = its
 %    order in 1/s), and kappa is chosen on 10 tuning trials not used elsewhere
 %    (function tune_gains; the chosen factors are stored in S.kappa)
+%  * baselines: PID+AW, SMC, BS, NFTSMC, ET-PPC and the model-free PPC of
+%    Psomopoulou et al. (2015), link side, with the shared drive servo
 %  * 50 Monte-Carlo trials, ablation (no adaptation), PID+AW with the proposed
 %    trigger, threshold sweep, funnel-width sweep; paired Wilcoxon tests
+%  * robustness test fixed in advance (results/robustness_protocol.md) and
+%    critical funnel width: linearization (Proposition 1) vs. simulation
 %
 % Run:  FJ_PPC_ETC_v2   (env MC_TRIALS, SWEEP_TRIALS override the trial counts;
 %       QUICK=1 skips sweeps and figures; FIGS_ONLY=1 redraws the figures
 %       from the saved results in ./results; GAIN_TUNING=1 repeats the choice
-%       of the bandwidth factors; figures go to ./figures, or to the folder
-%       given by env FIGDIR)
+%       of the bandwidth factors; ROBUST=1 runs the robustness test; CRITW=1
+%       runs the critical-width study; figures go to ./figures, or to the
+%       folder given by env FIGDIR)
 %==========================================================================
 function FJ_PPC_ETC_v2()
 close all; clc;
@@ -40,10 +48,16 @@ MC = str2double(getenv('MC_TRIALS')); if isnan(MC), MC = 50; end
 NSWEEP = str2double(getenv('SWEEP_TRIALS')); if isnan(NSWEEP), NSWEEP = 10; end
 
 S = setup();
-names = {'Proposed','PID+AW','SMC','BS','NFTSMC','ET-PPC','Prop. (no adapt.)'};
+names = {'Proposed','PID+AW','SMC','BS','NFTSMC','ET-PPC','Prop. (no adapt.)','MF-PPC'};
 nC = numel(names);
 if strcmp(getenv('GAIN_TUNING'),'1')   % repeat the choice of the bandwidth factors
     tune_gains(S, names, RESDIR, FIGDIR); return
+end
+if strcmp(getenv('ROBUST'),'1')        % robustness test (protocol: results/robustness_protocol.md)
+    robustness_test(S, RESDIR); return
+end
+if strcmp(getenv('CRITW'),'1')         % critical funnel width: linearization vs. simulation
+    critical_width(S, RESDIR, FIGDIR); return
 end
 if strcmp(getenv('FIGS_ONLY'),'1')     % redraw figures from saved results
     R1 = load(fullfile(RESDIR,'mc_results.mat'));   A = R1.A;
@@ -52,9 +66,13 @@ if strcmp(getenv('FIGS_ONLY'),'1')     % redraw figures from saved results
     TR = make_trial(S, MC); L = cell(1,nC);
     for c = 1:nC, L{c} = sim_ctrl(c, S, TR, struct()); end
     if ~isfield(R3,'FS'), R3.FS = NaN(size(R3.FV)); end   % results saved before FS was recorded
-    make_figures(S, L, TR, A, names, SW, FIGDIR, R3.rho_grid, R3.FV, R3.FR, R3.FS);
+    if isfield(R3,'swnames'), swn = R3.swnames; else, swn = names(1:7); end
+    make_figures(S, L, TR, A, names, SW, FIGDIR, R3.rho_grid, R3.FV, R3.FR, R3.FS, swn);
     if exist(fullfile(RESDIR,'gain_tuning.mat'),'file')
         draw_gaintuning(load(fullfile(RESDIR,'gain_tuning.mat')), names, FIGDIR);
+    end
+    if exist(fullfile(RESDIR,'critical_width.mat'),'file')
+        draw_critwidth(load(fullfile(RESDIR,'critical_width.mat')), FIGDIR);
     end
     fprintf('Figures redrawn in %s\n', FIGDIR);
     if strcmp(getenv('VERIFY'),'1'), typical_trial_stats(S, L, TR, names); end
@@ -121,26 +139,33 @@ save(fullfile(RESDIR,'sweep_results.mat'), 'SW', 'd1_grid', 'eps0_grid');
 % left the funnel; FB: of these, trials in which the actuator saturated before
 % the first funnel violation.
 rho_grid = [0.04 0.05 0.06 0.08 0.10 0.12];
-FV = zeros(numel(rho_grid), nC); FR = FV; FS = FV; FN = FV; FB = FV;
+SWR = sweep_runs(); nS = size(SWR,1); swnames = SWR(:,3).';
+FV = zeros(numel(rho_grid), nS); FR = FV; FS = FV; FN = FV; FB = FV; FD = FV; FW = FV; FE = FV;
 for g = 1:numel(rho_grid)
     Sg = set_funnel(S, rho_grid(g)*[1;1]);
-    pv = zeros(NSWEEP, nC); rr = pv; ps = pv; nv = pv; sb = pv;
+    pv = zeros(NSWEEP, nS); rr = pv; ps = pv; nv = pv; sb = pv; dd = pv; ww = pv; ee = pv;
     parfor tr = 1:NSWEEP
-        TR = make_trial(Sg, 2000+tr); row = zeros(1,nC); rrow = row; srow = row; vrow = row; brow = row;
-        for c = 1:nC
-            Lc = sim_ctrl(c, Sg, TR, struct());
+        TR = make_trial(Sg, 2000+tr); row = zeros(1,nS); rrow = row; srow = row; vrow = row; brow = row;
+        drow = row; wrow = row; erow = row;
+        for c = 1:nS
+            Lc = sim_ctrl(SWR{c,1}, Sg, TR, SWR{c,2});
             v = abs(Lc.e) >= Sg.RHO1; row(c) = 100*mean(v(:)); rrow(c) = rmse_sum(Lc);
             srow(c) = 100*mean(Lc.sat);
             iv = find(any(v,1),1); is = find(Lc.sat,1);
             vrow(c) = ~isempty(iv); brow(c) = ~isempty(iv) && ~isempty(is) && is < iv;
+            drow(c) = ~all(isfinite(Lc.e(:))) || max(abs(Lc.e(:))) > 1;        % lost stability
+            wrow(c) = drow(c) || any(any(abs(Lc.e) >= Sg.RHO1 + Lc.chi));      % left the widened funnel
+            erow(c) = max(Lc.chi(:));                                         % largest widening
         end
         pv(tr,:) = row; rr(tr,:) = rrow; ps(tr,:) = srow; nv(tr,:) = vrow; sb(tr,:) = brow;
+        dd(tr,:) = drow; ww(tr,:) = wrow; ee(tr,:) = erow;
     end
     FV(g,:) = mean(pv,1); FR(g,:) = median(rr,1); FS(g,:) = mean(ps,1);
-    FN(g,:) = sum(nv,1); FB(g,:) = sum(sb,1);
+    FN(g,:) = sum(nv,1); FB(g,:) = sum(sb,1); FD(g,:) = sum(dd,1); FW(g,:) = sum(ww,1);
+    for c = 1:nS, ok = dd(:,c)==0; if any(ok), FE(g,c) = max(ee(ok,c)); else, FE(g,c) = NaN; end, end
     fprintf('  funnel sweep rho_inf=%.2f done\n', rho_grid(g));
 end
-save(fullfile(RESDIR,'funnel_sweep.mat'), 'FV', 'FR', 'FS', 'FN', 'FB', 'rho_grid', 'names');
+save(fullfile(RESDIR,'funnel_sweep.mat'), 'FV', 'FR', 'FS', 'FN', 'FB', 'FD', 'FW', 'FE', 'rho_grid', 'swnames');
 
 %% ---------------- report ----------------
 report(A, AX, S, names, MC, SW, d1_grid, eps0_grid, RESDIR);
@@ -155,10 +180,17 @@ fprintf(fid,'Trials that left the funnel / of these, saturated before the first 
 for g = 1:numel(rho_grid)
     fprintf(fid,'%5.2f ',rho_grid(g)); fprintf(fid,'%6d/%-3d',[FN(g,:); FB(g,:)]); fprintf(fid,'\n');
 end
+fprintf(fid,'Trials that lost stability (max|e| > 1 rad) / left the widened funnel (of %d)\n', NSWEEP);
+for g = 1:numel(rho_grid)
+    fprintf(fid,'%5.2f ',rho_grid(g)); fprintf(fid,'%6d/%-3d',[FD(g,:); FW(g,:)]); fprintf(fid,'\n');
+end
+fprintf(fid,'Largest widening of the funnel, kept trials [mrad]\n');
+for g = 1:numel(rho_grid), fprintf(fid,'%5.2f ',rho_grid(g)); fprintf(fid,'%9.1f',1e3*FE(g,:)); fprintf(fid,'\n'); end
+fprintf(fid,'Columns: %s\n', strjoin(swnames, ' | '));
 fclose(fid);
 
 %% ---------------- figures ----------------
-make_figures(S, Lsave, TRsave, A, names, SW, FIGDIR, rho_grid, FV, FR, FS);
+make_figures(S, Lsave, TRsave, A, names, SW, FIGDIR, rho_grid, FV, FR, FS, swnames);
 fprintf('Done. Figures in %s, results in %s\n', FIGDIR, RESDIR);
 end
 
@@ -171,17 +203,9 @@ function S = setup()
         'Jm1',0.50,'Jm2',0.40,'K1',300,'K2',280,'g_',9.81, ...
         'b1',0.80,'b2',0.70,'bm1',0.50,'bm2',0.40);
     S.P = P; S.K0 = [P.K1;P.K2]; S.Jm = [P.Jm1;P.Jm2]; S.Bm = [P.bm1;P.bm2]; S.B0 = [P.b1;P.b2];
-    % reference (smooth start-up blend)
-    tb = 0.8; t = S.t; s = min(t/tb,1);
-    phi = 10*s.^3-15*s.^4+6*s.^5; dphi = (30*s.^2-60*s.^3+30*s.^4)/tb.*(t<tb);
-    ddphi = (60*s-180*s.^2+120*s.^3)/tb^2.*(t<tb);
-    f1 = 0.6*sin(1.5*t)+0.3*sin(0.9*t);  df1 = 0.9*cos(1.5*t)+0.27*cos(0.9*t);
-    ddf1 = -1.35*sin(1.5*t)-0.243*sin(0.9*t);
-    f2 = 0.5*cos(1.2*t)+0.25*sin(1.8*t); df2 = -0.6*sin(1.2*t)+0.45*cos(1.8*t);
-    ddf2 = -0.72*cos(1.2*t)-0.81*sin(1.8*t);
-    S.QD   = [phi.*f1; phi.*f2];
-    S.DQD  = [dphi.*f1+phi.*df1; dphi.*f2+phi.*df2];
-    S.DDQD = [ddphi.*f1+2*dphi.*df1+phi.*ddf1; ddphi.*f2+2*dphi.*df2+phi.*ddf2];
+    % reference (smooth start-up blend); robustness conditions (nominal: 1)
+    S.tscale = 1; S.cond_mp = 1; S.cond_K = 1;
+    S = set_reference(S);
     S.mp_nom = @(tk) 0.8*(tk>=3&tk<7)+1.5*(tk>=7&tk<10)+1.1*(tk>=10);
     S.steps = [3 7 10];
     % performance function (link-position funnel)
@@ -202,10 +226,30 @@ function S = setup()
     S.k1_bs = [10;8]; S.k2_bs = [11;9];
     S.alpha_ft = 5/3; S.c1_ft = [10;9]; S.c2_ft = [3.5;3]; S.Kr_ft = [10;8]; S.phi_ft = 0.03;
     S.K1p = [6;6]; S.K2p = [10;10]; S.kd_p = 6.0;
+    % model-free PPC baseline (Psomopoulou et al., IEEE TCST 2015, Eqs. (11)-(12)):
+    %   v_q = -kq (Psi_q + Psi_q^-1) eps_q,   delta_r = -kv Psi_v eps_v,
+    % with eps = atanh(e/rho) and Psi = 1/(rho (1 - xi^2)); no model, no
+    % feedforward. The shared drive servo replaces their motor-side levels and
+    % receives delta_r as the deflection set-point. Base gains: the linearized
+    % loops at the final funnel width have the bandwidths of the proposed
+    % controller (k1 = 6 rad/s for the position level, kap2 = 20 rad/s for the
+    % velocity level, with the inertia diagonal at q = 0).
+    S.rv0_mf = [10;10]; S.rvi_mf = [5;5]; S.lv_mf = [1;1];   % velocity funnel [rad/s]
+    S.kq_mf = 6./(1./S.rhoi.^2 + 1);
+    Mq0 = robot_dynamics([0;0],[0;0],P.m1,P.m2,P);
+    S.kv_mf = 20*S.rvi_mf.^2.*diag(Mq0)./S.K0;
+    % widening funnel of the proposed controller (opt.aw = 0 gives the fixed
+    % funnel): widening rate aw_b [rad/(N m s)] per N m of drive command above
+    % aw_thr*umax; it shrinks back at the rate aw_a [1/s], slowed down by the
+    % factor (1 - xi^2) near the boundary; the widening is at most aw_cap*rho_inf
+    % (b, a and the cap were chosen on the tuning trials at rho_inf = 0.04-0.06)
+    S.aw = 1; S.aw_a = 0.1; S.aw_b = 0.3; S.aw_thr = 1.0; S.aw_cap = 1; S.aw_mode = 'abs';
     % bandwidth factors chosen by the tuning protocol (GAIN_TUNING=1 repeats the
     % choice); the gains used are the base gains scaled by scale_gains().
-    % Order: Proposed, PID+AW, SMC, BS, NFTSMC, ET-PPC, ablation (= Proposed)
-    S.kappa = 2.^[0 0.75 0.25 0.5 -0.25 1 0];
+    % Order: Proposed, PID+AW, SMC, BS, NFTSMC, ET-PPC, ablation (= Proposed),
+    % model-free PPC (position level; its velocity level uses S.kappa_mf2)
+    S.kappa = 2.^[0 0.75 0.25 0.5 -0.25 1 0 0];
+    S.kappa_mf2 = 1;
     % sensing
     S.qn = 0.005; S.thn = 0.0005; S.vqn = 0.002; S.vthn = 0.0005; S.lp_v = 0.60;
     S.dist_amp = 2.0; S.dist_freqs = [2 5 8]; S.dist_phases = [0 pi/3 pi/6];
@@ -227,7 +271,23 @@ function S = scale_gains(S, c, k)
         case 4,     S.k1_bs = k*S.k1_bs; S.k2_bs = k*S.k2_bs;
         case 5,     S.c1_ft = k^S.alpha_ft*S.c1_ft; S.Kr_ft = k^2*S.Kr_ft; S.phi_ft = k^S.alpha_ft*S.phi_ft;
         case 6,     S.K1p = k*S.K1p; S.K2p = k*S.K2p; S.kd_p = k*S.kd_p;
+        case 8,     S.kq_mf = k*S.kq_mf; S.kv_mf = S.kappa_mf2*S.kv_mf;   % both levels: 1/s
     end
+end
+
+function S = set_reference(S)
+    % q_d(t): two sinusoids per joint with a smooth start-up blend over 0.8 s;
+    % S.tscale > 1 speeds up the sinusoids (robustness test), the blend is unchanged
+    tb = 0.8; t = S.t; s = min(t/tb,1); a = S.tscale; ta = a*t;
+    phi = 10*s.^3-15*s.^4+6*s.^5; dphi = (30*s.^2-60*s.^3+30*s.^4)/tb.*(t<tb);
+    ddphi = (60*s-180*s.^2+120*s.^3)/tb^2.*(t<tb);
+    f1 = 0.6*sin(1.5*ta)+0.3*sin(0.9*ta);  df1 = a*(0.9*cos(1.5*ta)+0.27*cos(0.9*ta));
+    ddf1 = a^2*(-1.35*sin(1.5*ta)-0.243*sin(0.9*ta));
+    f2 = 0.5*cos(1.2*ta)+0.25*sin(1.8*ta); df2 = a*(-0.6*sin(1.2*ta)+0.45*cos(1.8*ta));
+    ddf2 = a^2*(-0.72*cos(1.2*ta)-0.81*sin(1.8*ta));
+    S.QD   = [phi.*f1; phi.*f2];
+    S.DQD  = [dphi.*f1+phi.*df1; dphi.*f2+phi.*df2];
+    S.DDQD = [ddphi.*f1+2*dphi.*df1+phi.*ddf1; ddphi.*f2+2*dphi.*df2+phi.*ddf2];
 end
 
 function tune_gains(S, names, RESDIR, FIGDIR)
@@ -260,7 +320,32 @@ function tune_gains(S, names, RESDIR, FIGDIR)
         if any(ok & SM(c,:)==0), ok = ok & SM(c,:)==0; else, dropped(c) = true; end
         r = RM(c,:); r(~ok) = Inf; [~, sel(c)] = min(r);
     end
-    save(fullfile(RESDIR,'gain_tuning.mat'), 'kgrid','RM','SM','NV','ND','TG','sel','dropped','NT');
+    % model-free PPC: its two levels get separate factors on a 2-D grid that
+    % extends far above the grid of the other controllers (its gain varies with
+    % 1/rho^2, by a factor (rho0/rho_inf)^2 = 39 over a run); this gives it more
+    % tuning freedom than the other controllers, which favours this baseline
+    kg1 = 2.^(-1:0.5:5); kg2 = 2.^(-1:0.5:3); n1 = numel(kg1); n2 = numel(kg2);
+    [j1, j2, tt] = ndgrid(1:n1, 1:n2, 1:NT); j1 = j1(:); j2 = j2(:); tt = tt(:);
+    Q8 = zeros(numel(j1), 4);
+    parfor q = 1:numel(j1)
+        Sq = S; Sq.kappa(8) = kg1(j1(q)); Sq.kappa_mf2 = kg2(j2(q));
+        TR = make_trial(Sq, 3000+tt(q)); L = sim_ctrl(8, Sq, TR, struct());
+        dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+        Q8(q,:) = [rmse_sum(L), 100*mean(L.sat), any(any(abs(L.e) >= Sq.RHO1)), dv];
+    end
+    RM8 = zeros(n1,n2); SM8 = RM8; NV8 = RM8; ND8 = RM8;
+    for a1 = 1:n1
+        for a2 = 1:n2
+            m = Q8(j1==a1 & j2==a2, :);
+            RM8(a1,a2) = mean(m(:,1)); SM8(a1,a2) = max(m(:,2)); NV8(a1,a2) = sum(m(:,3)); ND8(a1,a2) = sum(m(:,4));
+        end
+    end
+    ok8 = ND8==0; drop8 = '';
+    if any(ok8(:) & NV8(:)==0), ok8 = ok8 & NV8==0; else, drop8 = 'funnel'; end
+    if any(ok8(:) & SM8(:)==0), ok8 = ok8 & SM8==0; elseif isempty(drop8), drop8 = 'saturation'; end
+    r8 = RM8; r8(~ok8) = Inf; [rmin8, i8] = min(r8(:)); [s81, s82] = ind2sub([n1 n2], i8);
+    save(fullfile(RESDIR,'gain_tuning.mat'), 'kgrid','RM','SM','NV','ND','TG','sel','dropped','NT', ...
+        'kg1','kg2','RM8','SM8','NV8','ND8','s81','s82','drop8','rmin8');
     fid = fopen(fullfile(RESDIR,'gain_tuning.txt'),'w');
     o2(fid, 'Gain tuning: %d trials per factor (seeds 3001-%d); * = selected\n', NT, 3000+NT);
     for c = 1:nc
@@ -272,10 +357,29 @@ function tune_gains(S, names, RESDIR, FIGDIR)
         end
         if dropped(c), o2(fid, '  (no factor avoided saturation: saturation condition dropped)\n'); end
     end
-    if any(abs(kgrid(sel) - S.kappa(1:nc)) > 1e-9)
-        o2(fid, '\nWARNING: the selected factors differ from S.kappa in setup()\n');
+    o2(fid, '\nMF-PPC (2-D grid; rows: position-level factor, columns: velocity-level factor)\n');
+    o2(fid, '  trials (of %d) that diverged / left the funnel\n         ', NT); o2(fid, '%7.2f', kg2); o2(fid, '\n');
+    for a1 = 1:n1
+        o2(fid, '  %6.2f ', kg1(a1));
+        for a2 = 1:n2, o2(fid, ' %2d/%-2d ', ND8(a1,a2), NV8(a1,a2)); end
+        o2(fid, '\n');
+    end
+    o2(fid, '  settings without divergence in any trial: %d of %d; without divergence or funnel violation: %d\n', ...
+        sum(ND8(:)==0), numel(ND8), sum(ND8(:)==0 & NV8(:)==0));
+    if isfinite(rmin8)
+        o2(fid, '  selected: kappa = %.4f (position level), %.4f (velocity level), RMSEsum %.2f mrad, max sat %.3f %%', ...
+            kg1(s81), kg2(s82), 1e3*rmin8, SM8(s81,s82));
+        if ~isempty(drop8), o2(fid, ' (%s condition dropped: no setting met it)', drop8); end
+        o2(fid, '\n');
     else
-        o2(fid, '\nThe selected factors equal S.kappa in setup().\n');
+        o2(fid, '  no setting avoided divergence in all tuning trials; the base gains (factors 1) are kept\n');
+    end
+    bad = any(abs(kgrid(sel) - S.kappa(1:nc)) > 1e-9);
+    if isfinite(rmin8), bad = bad || abs(kg1(s81) - S.kappa(8)) > 1e-9 || abs(kg2(s82) - S.kappa_mf2) > 1e-9; end
+    if bad
+        o2(fid, '\nWARNING: the selected factors differ from S.kappa / S.kappa_mf2 in setup()\n');
+    else
+        o2(fid, '\nThe selected factors equal S.kappa and S.kappa_mf2 in setup().\n');
     end
     fclose(fid);
     draw_gaintuning(load(fullfile(RESDIR,'gain_tuning.mat')), names, FIGDIR);
@@ -310,6 +414,182 @@ function draw_gaintuning(G, names, FIGDIR)
     savefig_png(f, fullfile(FIGDIR, 'fig_gaintuning.png'));
 end
 
+function R = sweep_runs()
+    % controllers of the funnel-width sweep: {index, options, label}
+    R = {1, struct(), 'Proposed'; 1, struct('aw',0), 'Prop., fixed funnel'; 2, struct(), 'PID+AW'; ...
+         3, struct(), 'SMC'; 4, struct(), 'BS'; 5, struct(), 'NFTSMC'; 6, struct(), 'ET-PPC'; ...
+         8, struct(), 'MF-PPC'; 7, struct(), 'No adapt.'};
+end
+
+function robustness_test(S, RESDIR)
+    % Robustness test fixed in advance (results/robustness_protocol.md): gains
+    % of the nominal tuning, one condition changed at a time, seeds 4001-4020.
+    conds = {'Payload x1.5','cond_mp',1.5; 'Payload x2','cond_mp',2.0; ...
+             'Stiffness -20%','cond_K',0.8; 'Stiffness +20%','cond_K',1.2; ...
+             'Faster x1.25','tscale',1.25; 'Faster x1.5','tscale',1.5};
+    runs = sweep_runs();
+    NT = 20; nc = size(conds,1); nr = size(runs,1);
+    Z = zeros(nc, nr);
+    RB = struct('LEFT',Z,'DIV',Z,'RMSE',Z,'SAT',Z,'TRIG',Z,'ETAMAX',Z,'LEFTW',Z);
+    for ic = 1:nc
+        Sc = S; Sc.(conds{ic,2}) = conds{ic,3}; Sc = set_reference(Sc);
+        Q = zeros(NT, nr, 7);
+        parfor tr = 1:NT
+            TR = make_trial(Sc, 4000+tr); row = zeros(nr, 7);
+            for r = 1:nr
+                L = sim_ctrl(runs{r,1}, Sc, TR, runs{r,2});
+                dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+                lf = dv || any(any(abs(L.e) >= Sc.RHO1));
+                lw = dv || any(any(abs(L.e) >= Sc.RHO1 + L.chi));
+                row(r,:) = [lf, dv, rmse_sum(L), 100*mean(L.sat), 100*mean(L.trig), max(L.chi(:)), lw];
+            end
+            Q(tr,:,:) = row;
+        end
+        for r = 1:nr
+            m = squeeze(Q(:,r,:)); ok = m(:,2) == 0;
+            RB.LEFT(ic,r) = sum(m(:,1)); RB.DIV(ic,r) = sum(m(:,2));
+            RB.RMSE(ic,r) = mean(m(ok,3)); if ~any(ok), RB.RMSE(ic,r) = NaN; end
+            RB.SAT(ic,r) = mean(m(:,4)); RB.TRIG(ic,r) = mean(m(:,5));
+            if any(ok), RB.ETAMAX(ic,r) = max(m(ok,6)); else, RB.ETAMAX(ic,r) = NaN; end
+            RB.LEFTW(ic,r) = sum(m(:,7));
+        end
+        fprintf('  robustness: %s done\n', conds{ic,1});
+    end
+    save(fullfile(RESDIR,'robust_results.mat'), 'RB', 'conds', 'runs', 'NT');
+    fid = fopen(fullfile(RESDIR,'robust.txt'),'w');
+    o2(fid, 'Robustness test (protocol in robustness_protocol.md), %d trials per condition, seeds 4001-%d\n', NT, 4000+NT);
+    f = {'LEFT','left the funnel (trials)','%7d'; 'DIV','diverged (trials)','%7d'; 'RMSE','RMSE sum, kept trials [mrad]','%7.1f'; ...
+         'SAT','saturated samples [%]','%7.2f'; 'TRIG','update rate [%]','%7.1f'; 'ETAMAX','max widening [mrad]','%7.1f'; ...
+         'LEFTW','left the widened funnel (trials)','%7d'};
+    for k = 1:size(f,1)
+        o2(fid, '\n%s\n%-16s', f{k,2}, ''); o2(fid, '%12s', runs{:,3}); o2(fid, '\n');
+        X = RB.(f{k,1}); if any(strcmp(f{k,1},{'RMSE','ETAMAX'})), X = 1e3*X; end
+        for ic = 1:nc
+            o2(fid, '%-16s', conds{ic,1}); o2(fid, strrep(f{k,3},'7','12'), X(ic,:)); o2(fid, '\n');
+        end
+    end
+    fclose(fid);
+end
+
+function critical_width(S, RESDIR, FIGDIR)
+    % Narrowest funnel: prediction from the linearized closed loop (Proposition 1)
+    % against simulations with a fixed funnel (validation seeds 5001-5010).
+    cfgs = {'Proposed', 1, struct(); 'Proposed, \Lambda/2', 1, struct('lam',S.lam/2); ...
+            'Proposed, k_p = 225', 1, struct('kp',225,'kv',30); 'Proposed, k_p = 900', 1, struct('kp',900,'kv',60); ...
+            'ET-PPC', 6, struct(); 'Proposed, no torque limit', 1, struct('umax',1e9)};
+    rg = [0.030 0.035 0.040 0.045 0.050 0.055 0.060 0.065 0.070 0.080]; NT = 10;
+    nc = size(cfgs,1); PRED = zeros(nc,1); MONO = true(nc,1); RC0 = zeros(nc,1);
+    for i = 1:nc
+        Si = S; f = cfgs{i,3}; fn = fieldnames(f);
+        for k = 1:numel(fn), Si.(fn{k}) = f.(fn{k}); end
+        PRED(i) = predicted_width(Si, cfgs{i,2});
+        % unstable for every width below rho_c? (checked on a grid, all phases and angles)
+        for mp = [0 0.8 1.5 1.1]
+            for q2 = linspace(-0.8, 0.8, 9)
+                rc = crit_rho(Si, cfgs{i,2}, mp, [0; q2]);
+                RC0(i) = max(RC0(i), rc);
+                for r = rc*linspace(0.2, 0.995, 40)
+                    MONO(i) = MONO(i) && max(real(eig(lin_A(Si, cfgs{i,2}, mp, r, [0; q2])))) > 0;
+                end
+            end
+        end
+    end
+    [ii, jj, tt] = ndgrid(1:nc, 1:numel(rg), 1:NT); ii = ii(:); jj = jj(:); tt = tt(:);
+    V = zeros(numel(ii),1); SAT = V;
+    parfor q = 1:numel(ii)
+        Sq = set_funnel(S, rg(jj(q))*[1;1]); f = cfgs{ii(q),3}; fn = fieldnames(f);
+        for k = 1:numel(fn), Sq.(fn{k}) = f.(fn{k}); end
+        L = sim_ctrl(cfgs{ii(q),2}, Sq, make_trial(Sq, 5000+tt(q)), struct('aw',0));
+        V(q) = ~all(isfinite(L.e(:))) || any(any(abs(L.e) >= Sq.RHO1)); SAT(q) = 100*mean(L.sat);
+    end
+    OUT = zeros(nc, numel(rg)); OUTS = OUT;
+    for i = 1:nc
+        for j = 1:numel(rg), OUT(i,j) = sum(V(ii==i & jj==j)); OUTS(i,j) = mean(SAT(ii==i & jj==j)); end
+    end
+    save(fullfile(RESDIR,'critical_width.mat'), 'OUT', 'OUTS', 'rg', 'cfgs', 'NT', 'PRED', 'MONO', 'RC0');
+    fid = fopen(fullfile(RESDIR,'critical_width.txt'),'w');
+    o2(fid, 'Trials (of %d) that left the funnel (fixed funnel, seeds 5001-%d) and predicted narrowest final width\n%-28s', NT, 5000+NT, 'rho_inf');
+    o2(fid, '%7.3f', rg); o2(fid, '   predicted  max rho_c  unstable below rho_c\n');
+    for i = 1:nc
+        o2(fid, '%-28s', strrep(cfgs{i,1},'\Lambda','Lambda')); o2(fid, '%7d', OUT(i,:));
+        o2(fid, '   %.4f     %.4f     %d\n', PRED(i), RC0(i), MONO(i));
+    end
+    fclose(fid);
+    draw_critwidth(load(fullfile(RESDIR,'critical_width.mat')), FIGDIR);
+end
+
+function draw_critwidth(C, FIGDIR)
+    % trials that left the (fixed) funnel versus its final width, one panel per
+    % configuration; dashed line: width predicted by the linearization
+    set(groot,'defaultAxesFontSize',8,'defaultTextFontSize',8,'defaultLineLineWidth',1.1, ...
+        'defaultAxesFontName','Helvetica','defaultLegendFontSize',8,'defaultAxesTickDir','out');
+    nc = size(C.cfgs,1); f = newfig(17.0, 8.6);
+    tl = tiledlayout(f, 2, ceil(nc/2), 'TileSpacing','compact','Padding','compact');
+    for i = 1:nc
+        nexttile(tl); hold on; box on; grid on;
+        bar(1e3*C.rg, C.OUT(i,:), 0.8, 'FaceColor', [.45 .45 .45], 'EdgeColor', 'none');
+        xline(1e3*C.PRED(i), 'k--', 'LineWidth', 1.3);
+        xlim([1e3*C.rg(1)-4 1e3*C.rg(end)+4]); ylim([0 C.NT+0.5]);
+        title(sprintf('(%s) %s', char('a'+i-1), C.cfgs{i,1}), 'FontWeight','normal');
+        if mod(i-1, ceil(nc/2)) == 0, ylabel(sprintf('Trials outside funnel (of %d)', C.NT)); end
+        if i > ceil(nc/2), xlabel('Final funnel width \rho_\infty (mrad)'); end
+    end
+    savefig_png(f, fullfile(FIGDIR, 'fig_critwidth.png'));
+end
+
+function rc = predicted_width(S, c)
+    % smallest final width rho_inf for which the linearization stays stable in
+    % every payload phase of the nominal schedule, at the worst link-2 angle
+    phases = [0 3; 3 7; 7 10; 10 S.T]; mps = [0 0.8 1.5 1.1];
+    q2g = linspace(-0.8, 0.8, 9); rc = 0;
+    for j = 1:4
+        rj = 0;
+        for q2 = q2g, rj = max(rj, crit_rho(S, c, mps(j), [0; q2])); end
+        te = phases(j,2); E = exp(-S.ell(1)*te);       % funnel at the end of the phase
+        rc = max(rc, (rj - S.rho0(1)*E)/(1 - E));      % rho(te) >= rj
+    end
+end
+
+function rc = crit_rho(S, c, mp, q)
+    % largest width at which the linearized closed loop is unstable (bisection)
+    f = @(r) max(real(eig(lin_A(S, c, mp, r, q))));
+    lo = 0.005; hi = 0.5;
+    if f(hi) > 0, rc = NaN; return; end
+    if f(lo) <= 0, rc = 0; return; end
+    for it = 1:50, mid = sqrt(lo*hi); if f(mid) > 0, lo = mid; else, hi = mid; end, end
+    rc = hi;
+end
+
+function A = lin_A(S, c, mp, rho, q)
+    % Closed loop linearized about the reference (xi = 0, constant funnel width
+    % rho, exact stiffness, payload estimate converged, no noise, no
+    % disturbance, continuous transmission, no saturation).
+    % State per joint: e, de, theta, dtheta, delta_f, ddelta_f, u_a.
+    S = scale_gains(S, c, S.kappa(c)); P = S.P;
+    M = robot_dynamics(q, [0;0], P.m1, P.m2+mp, P); n = 2; I = eye(n);
+    K = diag(S.K0); J = diag(S.Jm); b = diag(S.B0); B = diag(S.Bm);
+    switch c
+        case 1   % proposed: tau* = Mh*dalpha + B dq - Lam R eps - kap Mh z
+            Mh = M; K1 = diag(S.k1); Sf = diag(S.lam)/rho^2;
+            Te = -(Sf + S.kap2*Mh*K1); Tv = -(Mh*K1 + S.kap2*Mh - b);
+            Ae = -(Mh\Sf + S.kap2*K1); Av = -(K1 + S.kap2*I);
+        case 6   % ET-PPC: a = -R eps - K2p z - kd de, tau* = Mnom a + B dq
+            Mh = robot_dynamics(q, [0;0], P.m1, P.m2, P);
+            ae = -(I/rho^2 + diag(S.K2p.*S.K1p)); av = -(diag(S.K2p) + S.kd_p*I);
+            Te = Mh*ae; Tv = Mh*av + b; Ae = ae; Av = av;
+    end
+    ie = 1:n; iv = n+(1:n); it = 2*n+(1:n); iw = 3*n+(1:n); id = 4*n+(1:n); idd = 5*n+(1:n); iu = 6*n+(1:n);
+    A = zeros(7*n); De = K\Te; Dv = K\Tv;
+    A(ie,iv) = I; A(iv,ie) = -M\K; A(iv,it) = M\K; A(iv,iv) = -M\b;                       % links
+    A(it,iw) = I; A(iw,ie) = J\K; A(iw,it) = -J\K; A(iw,iw) = -J\B; A(iw,iu) = J\I;      % motors
+    Fe = S.wf^2*De; Fv = S.wf^2*Dv; Fd = -S.wf^2*I; Fdd = -2*S.wf*I;                     % command filter
+    A(id,idd) = I; A(idd,ie) = Fe; A(idd,iv) = Fv; A(idd,id) = Fd; A(idd,idd) = Fdd;
+    U = zeros(n, 7*n);                                                                   % drive servo
+    U(:,ie) = -K + J*(Ae + Fe + S.kp*I + S.kp*De); U(:,iv) = J*(Av + Fv + S.kv*I + S.kp*Dv);
+    U(:,it) = K - J*S.kp; U(:,iw) = B - J*S.kv; U(:,id) = J*Fd; U(:,idd) = J*(Fdd + S.kv*I);
+    A(iu,:) = U/S.tau_lp; A(iu,iu) = A(iu,iu) - I/S.tau_lp;                              % actuator lag
+end
+
 function S = set_funnel(S, rhoi)
     t = S.t; S.rhoi = rhoi;
     S.RHO1   = (S.rho0-S.rhoi).*exp(-S.ell.*t)+S.rhoi;
@@ -333,8 +613,9 @@ function TR = make_trial(S, seed)
     Pt.b1 = P.b1*(1+0.15*(2*rand(rs)-1)); Pt.b2 = P.b2*(1+0.15*(2*rand(rs)-1));
     damp = S.dist_amp*(0.7+0.6*rand(rs)); ph = S.dist_phases+0.5*(2*rand(rs,1,3)-1);
     pl = 1+0.12*(2*rand(rs)-1);
+    Pt.K1 = S.cond_K*Pt.K1; Pt.K2 = S.cond_K*Pt.K2;     % robustness test (nominal: 1)
     TR.Pt = Pt; TR.pl = pl;
-    TR.MP = pl*S.mp_nom(S.t);
+    TR.MP = S.cond_mp*pl*S.mp_nom(S.t);
     TR.TD = zeros(2,S.N);
     for i = 1:3, TR.TD = TR.TD + (damp/3)*sin(2*pi*S.dist_freqs(i)*S.t+ph(i)).*[1;1]; end
     TR.x0 = [0.08;-0.08;0;0;0.08;-0.08;0;0]+0.02*(2*rand(rs,8,1)-1);
@@ -345,6 +626,8 @@ end
 
 function L = sim_ctrl(c, S, TR, opt)
     % opt: overrides d1 / trig ('abs'|'rel') / et_eps0 for the sweep
+    warning('off','MATLAB:nearlySingularMatrix'); warning('off','MATLAB:singularMatrix');  % diverged runs
+    warning('off','MATLAB:illConditionedMatrix');
     S = scale_gains(S, c, S.kappa(c));           % gains of the tuning protocol
     d1 = S.d1; if isfield(opt,'d1'), d1 = opt.d1; end
     eps0 = S.et_eps0; if isfield(opt,'et_eps0'), eps0 = opt.et_eps0; end
@@ -353,12 +636,24 @@ function L = sim_ctrl(c, S, TR, opt)
     if c==6, trig = 'rel'; end
     if isfield(opt,'trig'), trig = opt.trig; end
     if ~isempty(getenv('FORCE_TRIG')), trig = getenv('FORCE_TRIG'); end
+    % widening funnel (proposed controller and its ablation): rho_a = rho + eta,
+    % eta' = -aw_a (1 - xi^2) eta + aw_b max(0, |u| - aw_thr*umax), with u the
+    % drive command of the previous sample. eta stays exactly zero while no
+    % drive command exceeds aw_thr*umax; opt.aw = 0 gives the fixed funnel.
+    aw = (c==1 || c==7) && S.aw; if isfield(opt,'aw'), aw = aw && opt.aw; end
+    if isfield(opt,'aw_b'), S.aw_b = opt.aw_b; end
+    if isfield(opt,'aw_thr'), S.aw_thr = opt.aw_thr; end
+    if isfield(opt,'aw_a'), S.aw_a = opt.aw_a; end
+    if isfield(opt,'aw_cap'), S.aw_cap = opt.aw_cap; end
+    if isfield(opt,'aw_mode'), S.aw_mode = opt.aw_mode; end
+    eta = zeros(2,1); deta = zeros(2,1); uprev = zeros(2,1);
     N = S.N; Ts = S.Ts; P = S.P; Pt = TR.Pt;
     X = zeros(8,N); X(:,1) = TR.x0;
     L.e = zeros(2,N); L.ua = zeros(2,N); L.uc = zeros(2,N);
     L.eps1 = zeros(2,N); L.epsz = zeros(2,N); L.xi1 = zeros(2,N);
     L.mph = zeros(1,N); L.Kh = zeros(2,N); L.trig = false(1,N); L.sat = false(1,N);
     L.inner = zeros(1,N); L.kdrift = zeros(1,N); L.trigK = false(1,N);
+    L.chi = zeros(2,N); L.du = zeros(2,N);
     vqf = TR.x0(3:4); uf = zeros(2,1); th_h = zeros(2,1); aq_h = zeros(2,1); K_h = S.K0;
     df = zeros(2,1); dfd = zeros(2,1);
     mph = 0; Kh = S.K0; ei = zeros(2,1);
@@ -372,12 +667,22 @@ function L = sim_ctrl(c, S, TR, opt)
         m2u = P.m2; Ku = S.K0; custom = false;
         switch c
             case {1,7}   % ---- proposed: PPC backstepping at torque level (Slotine-Li form) ----
-                xi1 = clampxi(e./r1); eps1 = atanh(xi1); R1 = 1./(r1.*(1-xi1.^2));
-                zeta1 = xi1.*dr1; gx = (1-xi1.^2).*eps1;           % R^{-1} eps = rho*g(xi)
-                alpha = dqd + zeta1 - S.k1.*r1.*gx;                % virtual velocity (7)
-                dxi1 = (de - zeta1)./r1;                           % exact derivative of alpha
+                ra = r1 + eta;                                     % widened funnel (= rho if eta = 0)
+                xi1 = clampxi(e./ra); eps1 = atanh(xi1); R1 = 1./(ra.*(1-xi1.^2));
+                if aw                                              % widening rate
+                    ex = max(0, abs(uprev) - S.aw_thr*S.umax);     % excess of the drive command
+                    if strcmp(S.aw_mode,'rel')                     % relative rate, at most aw_b
+                        deta = -S.aw_a*(1-xi1.^2).*eta + S.aw_b*ra.*min(1, ex/S.umax);
+                    else                                           % proportional to the excess
+                        deta = -S.aw_a*(1-xi1.^2).*eta + S.aw_b*ex;
+                    end
+                end
+                dra = dr1 + deta;
+                zeta1 = xi1.*dr1; gx = (1-xi1.^2).*eps1;           % R^{-1} eps = rho_a*g(xi)
+                alpha = dqd + zeta1 - S.k1.*ra.*gx;                % virtual velocity (7)
+                dxi1 = (de - xi1.*dra)./ra;                        % exact derivative of alpha
                 dalpha = ddqd + dxi1.*dr1 + xi1.*S.DDRHO1(:,k) ...
-                         - S.k1.*(dr1.*gx + r1.*(1-2*xi1.*eps1).*dxi1);
+                         - S.k1.*(dra.*gx + ra.*(1-2*xi1.*eps1).*dxi1);
                 z = dq - alpha;                                    % velocity error (9)
                 [Mh,Ch,Gh] = robot_dynamics(qm,dq,P.m1,P.m2+mph,P);
                 tau_fb = -S.lam.*R1.*eps1 - S.kap2*(Mh*z);         % feedback torque, K2 = kap2*Mhat
@@ -390,6 +695,8 @@ function L = sim_ctrl(c, S, TR, opt)
                     Kh = Kh + Ts*(S.Gam_K.*(tau_s./Kh).*z - S.sig*(Kh-S.K0));
                     Kh = min(max(Kh,S.K_lo),S.K_hi);
                 end
+                L.chi(:,k) = eta;
+                eta = min(S.aw_cap*S.rhoi, max(0, eta + Ts*deta)); % widening state, at most aw_cap*rho_inf
                 Ku = Kh; custom = true;
                 L.eps1(:,k) = eps1; L.epsz(:,k) = z;
             case 2       % ---- PID + anti-windup ----
@@ -408,6 +715,14 @@ function L = sim_ctrl(c, S, TR, opt)
                 alpha6 = dqd + xi6.*dr1 - (S.K1p.*eps6)./R6; z6 = dq-alpha6;
                 a_ff = ddqd - R6.*eps6 - S.K2p.*z6 - S.kd_p*de;
                 L.eps1(:,k) = eps6;
+            case 8       % ---- model-free PPC (Psomopoulou et al. 2015), link side ----
+                xi8 = clampxi(e./r1); eps8 = atanh(xi8); Ps8 = 1./(r1.*(1-xi8.^2));
+                vq = -S.kq_mf.*(Ps8 + 1./Ps8).*eps8;               % intermediate velocity, their (12)
+                rv = (S.rv0_mf-S.rvi_mf).*exp(-S.lv_mf*tk) + S.rvi_mf;
+                xiv = clampxi((dq - vq)./rv); epsv = atanh(xiv);
+                dlt = -S.kv_mf.*epsv./(rv.*(1-xiv.^2));            % deflection set-point, their (11)
+                tau_s = S.K0.*dlt; a_q = zeros(2,1); Ku = S.K0; custom = true;
+                L.eps1(:,k) = eps8;
         end
         % ---- central controller output: spring-torque set-point ----
         if ~custom
@@ -434,6 +749,7 @@ function L = sim_ctrl(c, S, TR, opt)
         L.inner(k) = norm(thm-thstar);
         % ---- saturation and actuator ----
         uc = min(S.umax,max(-S.umax,u)); L.sat(k) = any(abs(u)>S.umax);
+        L.du(:,k) = u - uc; uprev = u;           % drive command, reported with the measurements
         uf = uf + (Ts/S.tau_lp)*(uc-uf);
         L.uc(:,k) = uc; L.ua(:,k) = uf; L.mph(k) = mph; L.Kh(:,k) = Kh;
         L.e(:,k) = x(1:2)-qd; L.xi1(:,k) = L.e(:,k)./r1;
@@ -442,6 +758,7 @@ function L = sim_ctrl(c, S, TR, opt)
     L.e(:,N) = X(1:2,N)-S.QD(:,N); L.xi1(:,N) = L.e(:,N)./S.RHO1(:,N);
     L.ua(:,N) = L.ua(:,N-1); L.uc(:,N) = L.uc(:,N-1); L.mph(N) = mph; L.Kh(:,N) = Kh;
     L.eps1(:,N) = L.eps1(:,N-1); L.epsz(:,N) = L.epsz(:,N-1); L.inner(N) = L.inner(N-1);
+    L.chi(:,N) = eta;
     L.X = X;
 end
 
@@ -541,7 +858,7 @@ function report(A, AX, S, names, MC, SW, d1_grid, eps0_grid, RESDIR)
     o2(fid, '  PPC viol %.4f %%, chattering %.1f, max|e|/rho %.3f; proposed lower in %d/%d trials, p=%.2e\n', ...
         mean(AX.PVIOL), mean(AX.CHAT), mean(AX.XIMAX), sum(rs(:,1) < rx), MC, sr(rs(:,1), rx));
     o2(fid, '\nGains used (base gains of the first version, bandwidth factor kappa; joint 1, joint 2):\n');
-    for c = 1:6
+    for c = [1:6 8]
         Sc = scale_gains(S, c, S.kappa(c)); v = @(x) sprintf('%.4g/%.4g', x(1), x(2));
         switch c
             case 1, g = sprintf('k1=%s kap2=%.4g lam=%s', v(Sc.k1), Sc.kap2, v(Sc.lam));
@@ -550,9 +867,13 @@ function report(A, AX, S, names, MC, SW, d1_grid, eps0_grid, RESDIR)
             case 4, g = sprintf('k1=%s k2=%s', v(Sc.k1_bs), v(Sc.k2_bs));
             case 5, g = sprintf('c1=%s c2=%s kr=%s phi=%.4g', v(Sc.c1_ft), v(Sc.c2_ft), v(Sc.Kr_ft), Sc.phi_ft);
             case 6, g = sprintf('K1=%s K2=%s kd=%.4g', v(Sc.K1p), v(Sc.K2p), Sc.kd_p);
+            case 8, g = sprintf('kq=%s kv=%s rho_v=%s->%s (kappa_2=%.4f)', v(Sc.kq_mf), v(Sc.kv_mf), ...
+                                v(Sc.rv0_mf), v(Sc.rvi_mf), S.kappa_mf2);
         end
         o2(fid, '  %-10s kappa=%.4f  %s\n', names{c}, S.kappa(c), g);
     end
+    o2(fid, '  widening funnel (%s): a=%.3g 1/s, b=%.3g, threshold %.2f umax, cap %.3g x rho_inf\n', ...
+        S.aw_mode, S.aw_a, S.aw_b, S.aw_thr, S.aw_cap);
     if isempty(SW), fclose(fid); return; end
     o2(fid, '\nSweep (mean over trials): [trigger rate %%, RMSE sum rad]\n');
     for g = 1:numel(d1_grid)
@@ -567,17 +888,18 @@ function o2(fid, varargin)
 end
 
 function p = sr(a,b)
-    d = a-b; if all(abs(d) < 1e-12), p = 1; else, p = signrank(a,b); end
+    ok = isfinite(a) & isfinite(b); a = a(ok); b = b(ok); d = a-b;
+    if numel(d) < 5, p = NaN; elseif all(abs(d) < 1e-12), p = 1; else, p = signrank(a,b); end
 end
 
-function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR, FS)
+function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR, FS, swnames)
     set(groot,'defaultAxesFontSize',8,'defaultTextFontSize',8,'defaultLineLineWidth',1.1, ...
         'defaultAxesFontName','Helvetica','defaultLegendFontSize',8,'defaultAxesTickDir','out');
     % one colour + line style per controller (readable in greyscale)
     col = [0.00 0.27 0.70; 0.80 0.10 0.10; 0.05 0.55 0.25; 0.85 0.45 0.00; ...
-           0.45 0.20 0.75; 0.00 0.60 0.70; 0.35 0.35 0.35];
-    ls  = {'-','--','-.',':','--','-.',':'};
-    lw  = [1.6 1.0 1.0 1.2 1.0 1.2 1.0];
+           0.45 0.20 0.75; 0.00 0.60 0.70; 0.35 0.35 0.35; 0.55 0.35 0.15];
+    ls  = {'-','--','-.',':','--','-.',':','-'};
+    lw  = [1.6 1.0 1.0 1.2 1.0 1.2 1.0 1.0];
     t = S.t; xl = [0 S.T]; W2 = 17.0; W1 = 8.4;   % cm: full and single column
     vl = @() arrayfun(@(s) xline(s,':','Color',[.6 .6 .6],'HandleVisibility','off'), S.steps, 'UniformOutput', false);
     sh = [1 2 3 6];                                % controllers shown in time plots
@@ -674,15 +996,19 @@ function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR, FS)
     % --- Monte-Carlo box charts ---
     f = newfig(W2, 10);
     tl = tiledlayout(f,2,3,'TileSpacing','compact','Padding','compact');
-    lab = {'Prop.','PID','SMC','BS','NFTSMC','ET-PPC'};
+    bx = 1:6; lab = {'Prop.','PID','SMC','BS','NFTSMC','ET-PPC'};
+    if size(A.RMSE1,2) >= 8 && median(A.RMSE1(:,8)+A.RMSE2(:,8)) < 0.1   % model-free PPC, if it stayed bounded
+        bx = [bx 8]; lab = [lab {'MF-PPC'}];
+    end
     short = reordercats(categorical(lab), lab);
     mm = {A.RMSE1+A.RMSE2,'(a) RMSE_{sum} (rad)'; A.CHAT,'(b) Chattering (N m/s)';
           A.PVIOL,'(c) Funnel violation (%)'; A.ITAE,'(d) ITAE (rad s^2)';
           A.EFF/1e3,'(e) Effort (10^3 N^2m^2s)'; A.STEP*1e3,'(f) Step peak (mrad)'};
     for i = 1:6
         nexttile(tl); hold on; box on; grid on;
-        for c = 1:6
-            boxchart(repmat(short(c),size(mm{i,1},1),1), mm{i,1}(:,c), ...
+        for k = 1:numel(bx)
+            c = bx(k);
+            boxchart(repmat(short(k),size(mm{i,1},1),1), mm{i,1}(:,c), ...
                 'BoxFaceColor',col(c,:),'MarkerColor',col(c,:),'MarkerStyle','.');
         end
         title(mm{i,2},'FontWeight','normal'); set(gca,'XTickLabelRotation',30);
@@ -713,9 +1039,10 @@ function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR, FS)
     savefig_png(f, fullfile(FIGDIR,'fig_tradeoff.png'));
 
     % --- funnel-width sweep: annotated grids (no overlapping curves) ---
-    f = newfig(W2, 7.2);
+    f = newfig(W2, 8.4);
     tl = tiledlayout(f,1,3,'TileSpacing','compact','Padding','compact');
-    lab7 = {'Proposed','PID+AW','SMC','BS','NFTSMC','ET-PPC','No adapt.'};
+    if nargin < 12, swnames = {'Proposed','PID+AW','SMC','BS','NFTSMC','ET-PPC','No adapt.'}; end
+    lab7 = strrep(swnames, 'Prop., fixed funnel', 'Prop., fixed');
     D = {FV.', '(a) Funnel violation (%)', '%.1f'; 1e3*FR.', '(b) Median RMSE_{sum} (mrad)', '%.0f'; ...
          FS.', '(c) Saturated samples (%)', '%.1f'};
     for i = 1:3
@@ -727,6 +1054,7 @@ function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR, FS)
             for c = 1:size(M,2)
                 v = M(r,c); s = sprintf(D{i,3}, v);
                 if i~=2 && v==0, s = '0'; elseif i~=2 && v < 0.05, s = '<0.1'; end
+                if i==2 && v >= 1e4, s = '>10^4'; end        % diverged trials
                 if i~=2, bad = v > 0; else, bad = v > 100; end
                 fw = 'normal'; if bad, fw = 'bold'; end
                 tc = 'k'; if (log10(max(v,1e-3))-lo)/(hi-lo) > 0.5, tc = 'w'; end
@@ -734,7 +1062,7 @@ function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR, FS)
             end
         end
         set(ax,'XTick',1:numel(rho_grid),'XTickLabel',compose('%.2f',rho_grid), ...
-            'YTick',1:7,'YTickLabel',lab7,'TickLength',[0 0]);
+            'YTick',1:numel(lab7),'YTickLabel',lab7,'TickLength',[0 0]);
         xlabel(ax,'Funnel width \rho_\infty (rad)'); title(ax, D{i,2},'FontWeight','normal');
         if i>1, set(ax,'YTickLabel',[]); end
         ic = find(abs(rho_grid - S.rhoi(1)) < 1e-9, 1);   % outline the main-study funnel width

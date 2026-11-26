@@ -1,6 +1,6 @@
 # Adaptive Prescribed-Performance Backstepping Control with Event-Triggered Actuation for Flexible-Joint Manipulators
 
-MATLAB code that reproduces every table and figure of the revised manuscript *"Adaptive Prescribed-Performance Backstepping Control with Event-Triggered Actuation for Flexible-Joint Manipulators under Payload Variation"*. It simulates a 2-DOF flexible-joint arm with abrupt payload changes, the proposed controller, five baseline controllers and an ablation, and evaluates them in a 50-trial Monte-Carlo study.
+MATLAB code that reproduces every table and figure of the revised manuscript *"Adaptive Prescribed-Performance Backstepping Control with Event-Triggered Actuation for Flexible-Joint Manipulators under Payload Variation"*. It simulates a 2-DOF flexible-joint arm with abrupt payload changes, the proposed controller, six baseline controllers and an ablation, and evaluates them in a 50-trial Monte-Carlo study, a funnel-width sweep, a comparison of the predicted and the observed narrowest funnel, and a robustness test fixed in advance.
 
 ## The controller in brief
 
@@ -12,14 +12,16 @@ The controller is a cascade with two parts:
 | Adaptation | central computer | Projection-based laws estimate the payload mass and the two joint stiffnesses (three physical parameters, no function approximators). |
 | Event trigger | central computer → drives | The packet `(tau*, a_q, K_hat)` is sent only when `‖tau*_k − tau*‖ ≥ d1 + d2·exp(−d3·t)`, or when the stiffness estimate has drifted by `‖K_hat_k − K_hat‖∞ ≥ dK` (a small guard required by the stability proof; `dK = 1 N m/rad`). |
 | Joint-drive servo | each drive, every sample | A second-order command filter and a PD servo realize the spring torque. The servo replaces steps 3–4 of conventional flexible-joint backstepping. |
+| Widening funnel | central computer | When a drive saturates, it reports its torque excess, and the funnel of that joint widens (at most to twice its final width); it shrinks back once the saturation ends. Without saturation, it is exactly inactive. |
 
 ## Repository contents
 
 | Path | Description |
 |------|-------------|
-| `FJ_PPC_ETC_v2.m` | Complete study: plant, controllers, gain tuning, Monte-Carlo campaign, threshold sweep, funnel-width sweep, statistics and figures. |
+| `FJ_PPC_ETC_v2.m` | Complete study: plant, controllers, gain tuning, Monte-Carlo campaign, threshold sweep, funnel-width sweep, narrowest-funnel study, robustness test, statistics and figures. |
 | `verify_numbers.m` | Recomputes every number quoted in the manuscript from the saved results. |
-| `results/` | Saved results of the published run (`gain_tuning.mat`, `mc_results.mat`, `sweep_results.mat`, `funnel_sweep.mat`) and the text summaries `gain_tuning.txt` and `summary.txt`. |
+| `results/` | Saved results of the published run (`gain_tuning.mat`, `mc_results.mat`, `sweep_results.mat`, `funnel_sweep.mat`, `critical_width.mat`, `robust_results.mat`) and the text summaries `gain_tuning.txt`, `summary.txt`, `critical_width.txt` and `robust.txt`. |
+| `results/robustness_protocol.md` | Protocol of the robustness test, written before the test was run. |
 | `figures/` | The figures as they appear in the manuscript. |
 
 ## Requirements
@@ -37,14 +39,20 @@ FJ_PPC_ETC_v2
 % redraw the figures from the saved results (about one minute)
 setenv('FIGS_ONLY','1'); FJ_PPC_ETC_v2
 
-% repeat the tuning of the gains (about seven minutes)
+% repeat the tuning of the gains (about 25 minutes)
 setenv('FIGS_ONLY',''); setenv('GAIN_TUNING','1'); FJ_PPC_ETC_v2
+
+% narrowest funnel: linearization vs. simulation (about 10 minutes)
+setenv('GAIN_TUNING',''); setenv('CRITW','1'); FJ_PPC_ETC_v2
+
+% robustness test fixed in advance (about 25 minutes)
+setenv('CRITW',''); setenv('ROBUST','1'); FJ_PPC_ETC_v2
 
 % print every number used in the manuscript
 verify_numbers
 ```
 
-The full study takes about 15 to 20 minutes on a 4-core machine. Results are written to `results/`, and figures to `figures/`.
+The full study takes about 30 minutes on a 4-core machine. Results are written to `results/`, and figures to `figures/`.
 
 Optional environment variables:
 
@@ -54,8 +62,10 @@ Optional environment variables:
 | `QUICK=1` | Skip the sweeps and the figures. |
 | `FIGS_ONLY=1` | Redraw the figures from `results/` without re-running the study. |
 | `GAIN_TUNING=1` | Repeat the choice of the bandwidth factors on the 10 tuning trials (`results/gain_tuning.txt`, `figures/fig_gaintuning.png`). |
+| `CRITW=1` | Compare the narrowest funnel predicted by the linearization with simulations (`results/critical_width.txt`, `figures/fig_critwidth.png`). |
+| `ROBUST=1` | Run the robustness test of `results/robustness_protocol.md` (`results/robust.txt`). |
 | `FIGDIR` | Output folder for the figures. |
-| `TUNE` | Override parameters, e.g. `TUNE="rhoi=[0.06;0.06]"` for a narrower funnel, or `TUNE="kappa=[1 1 1 1 1 1 1]"` to run every controller with its untuned base gains. Separate several overrides with `\|`. |
+| `TUNE` | Override parameters, e.g. `TUNE="rhoi=[0.06;0.06]"` for a narrower funnel, or `TUNE="kappa=[1 1 1 1 1 1 1 1]"` to run every controller with its untuned base gains. Separate several overrides with `\|`. |
 
 ## Fair comparison
 
@@ -70,8 +80,9 @@ All controllers share the same drive servo, the same 4 ms actuator lag, the same
 | 5 | Non-singular fast terminal SMC | every sample | 0.84 |
 | 6 | ET-PPC (conventional PPC backstepping, nominal model) | event-triggered, relative threshold | 2 |
 | 7 | Proposed without adaptation (ablation) | event-triggered, decaying threshold | 1 |
+| 8 | Model-free PPC (Psomopoulou et al., IEEE TCST 2015), link side, with the shared drive servo | every sample | no admissible factor |
 
-The study also runs PID+AW with the trigger of the proposed controller, to separate the effect of the trigger from that of the control law.
+The study also runs PID+AW with the trigger of the proposed controller, to separate the effect of the trigger from that of the control law. The model-free PPC was tuned on a two-dimensional grid of 117 settings (factors up to 32 and 8 for its two levels); none avoided divergence on the tuning trials, so it keeps its base gains.
 
 ## Main results (50 trials, final funnel width 0.08 rad)
 
@@ -84,13 +95,19 @@ The study also runs PID+AW with the trigger of the proposed controller, to separ
 | Chattering (N m/s) | **2081** | 2131 | 5708 | 2304 | 4593 | 3834 |
 | Update rate (%) | **29.3** | 100 | 100 | 100 | 100 | 71.3 |
 
-The update rate is the percentage of sampling instants at which a packet is sent to the drives. `results/summary.txt` lists all metrics with standard deviations and the paired two-sided Wilcoxon signed-rank tests of the proposed controller against each baseline. With tuned gains, ET-PPC and PID+AW have an 11.1 % and 9.4 % lower RMSE than the proposed controller, which is more accurate than SMC, NFTSMC and BS. All five RMSE differences are significant (largest p = 3.5e-7, or 1.8e-6 after a Bonferroni correction for the five comparisons). With the trigger of the proposed controller, PID+AW transmitted at 30.4 % of the sampling instants with an RMSE sum of 19.2 mrad, 7.1 % below the proposed controller. The low update rate is therefore a property of the trigger; what the proposed controller adds is the guarantee, not accuracy. The stiffness guard of the trigger acted rarely: only 0.13 % of the transmissions (about 1 in 750) were caused by the guard alone (`Guard-only [% events]` in the summary).
+The update rate is the percentage of sampling instants at which a packet is sent to the drives. `results/summary.txt` lists all metrics with standard deviations and the paired two-sided Wilcoxon signed-rank tests of the proposed controller against each baseline. With tuned gains, ET-PPC and PID+AW have an 11.1 % and 9.4 % lower RMSE than the proposed controller, which is more accurate than SMC, NFTSMC and BS. All five RMSE differences are significant (largest p = 3.5e-7, or 1.8e-6 after a Bonferroni correction for the five comparisons). With the trigger of the proposed controller, PID+AW transmitted at 30.4 % of the sampling instants with an RMSE sum of 19.2 mrad, 7.1 % below the proposed controller. The low update rate is therefore a property of the trigger; what the proposed controller adds is the guarantee, not accuracy. The model-free PPC is not in the table: it left the funnel in all 50 trials, with errors above 0.7 rad in every trial. With the widening funnel, the proposed controller is identical to the version with a fixed funnel in this study, because no drive saturated. The stiffness guard of the trigger acted rarely: only 0.13 % of the transmissions (about 1 in 750) were caused by the guard alone (`Guard-only [% events]` in the summary).
+
+## Limits of the guarantee
+
+- **Narrowest funnel.** A linearization of the closed loop gives the narrowest admissible funnel, `rho_c = sqrt(lambda/s_c)`, where `lambda` is the funnel gain and `s_c` the largest funnel stiffness that the drive tolerates (77 N m/rad here, so `rho_c` = 0.051 rad). In six configurations, every trial with a fixed funnel left it below the predicted width, and the observed limits lay 2–25 % above it (`figures/fig_critwidth.png`). Without any torque limit, the controller failed at the same widths: the limit is set by the dynamics of the drive, not by its torque limit.
+- **Saturation.** The guarantee survives saturation with a finite excess, in the widening funnel. In the funnel-width sweep, the widening funnel kept the controller inside the prescribed funnel down to 0.05 rad, where the fixed funnel lost stability in 9 of 10 trials, and kept 9 of 10 trials stable at 0.04 rad. It never acts when no drive saturates (as in the main study), and with gains that are too low it can be harmful.
+- **Robustness test.** In a robustness test fixed in advance (`results/robustness_protocol.md`), with the payload x1.5 or x2, the stiffness -20 % or +20 %, or the reference 1.25 or 1.5 times faster, the proposed controller never left the funnel in 120 trials, even with the payload and the stiffness outside its projection sets. PID+AW, BS and ET-PPC did not leave it either and remained as accurate or more accurate; SMC, NFTSMC and the controller without adaptation failed under the payload changes (`results/robust.txt`).
 
 ## Limitations
 
-- Actuator saturation is not compensated. The torque limit is an actuator-feasibility condition of the theory, verified numerically for this example only.
+- The predicted narrowest funnel is a necessary condition only. Theorem 3 assumes that the saturation excess is finite; that the widening funnel ensures this is shown numerically, and with gains that are too low, the widening funnel can be harmful.
 - With all gains tuned by the same procedure, ET-PPC and PID+AW are about 10 % more accurate than the proposed controller, and the proposed trigger reduces the transmissions of PID+AW as much as its own (`figures/fig_tradeoff.png`). The tuning varies one bandwidth factor per controller (`figures/fig_gaintuning.png`).
-- In the simulations, narrow funnels led to loss of stability: at a final width of 0.05 rad or less, both prescribed-performance controllers left the funnel in all 40 trials and diverged in most of them, whereas the tuned PID+AW, SMC and BS controllers stayed inside every funnel tested (`figures/fig_funnelsweep.png`; panel (c) shows the share of samples in which the actuator saturated); at 0.06 rad, the proposed controller diverged in 5 of 50 trials (`TUNE="rhoi=[0.06;0.06]"`). This limit is an empirical observation for this example, not a bound derived from the theory.
+- With a fixed funnel, at a final width of 0.05 rad or less, both prescribed-performance controllers left the funnel in all 40 trials of the funnel-width sweep, whereas the tuned PID+AW, SMC and BS controllers stayed inside every funnel tested (`figures/fig_funnelsweep.png`).
 - The payload and stiffness estimates are bounded but do not, in general, converge to the true values, because the reference is not persistently exciting.
 
 ## Reproducibility

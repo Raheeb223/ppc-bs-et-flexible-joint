@@ -12,6 +12,8 @@ octave-workspace
 !results/sweep_results.mat
 !results/funnel_sweep.mat
 !results/gain_tuning.mat
+!results/critical_width.mat
+!results/robust_results.mat
 
 # Logs and debugging output
 results/*.log

@@ -15,6 +15,12 @@ if exist(fullfile(RES,'gain_tuning.mat'),'file')
         fprintf('  %-10s kappa %.4f  RMSE %.2f mrad  max sat %.3f %%  saturation condition dropped: %d\n', ...
             names{c}, G.kgrid(G.sel(c)), 1e3*G.RM(c,G.sel(c)), G.SM(c,G.sel(c)), G.dropped(c));
     end
+    if isfield(G, 'ND8')
+        fprintf('  MF-PPC: %d settings (%d x %d), without divergence in all tuning trials: %d, also without violation: %d\n', ...
+            numel(G.ND8), size(G.ND8,1), size(G.ND8,2), sum(G.ND8(:)==0), sum(G.ND8(:)==0 & G.NV8(:)==0));
+        fprintf('  MF-PPC: diverged trials per setting, min %d max %d (of %d); grid %.2f-%.2f x %.2f-%.2f\n', ...
+            min(G.ND8(:)), max(G.ND8(:)), G.NT, G.kg1(1), G.kg1(end), G.kg2(1), G.kg2(end));
+    end
     fprintf('\n');
 end
 
@@ -37,7 +43,8 @@ fprintf('\nRelative to the proposed controller (x/proposed - 1; negative = lower
 fprintf('%-18s %9s %9s %9s %9s %13s %10s\n', '', 'RMSE', 'ITAE', 'chatter', 'effort', 'prop. lower', 'p (RMSE)');
 p = zeros(1,numel(names)-1);
 for c = 2:numel(names)
-    p(c-1) = signrank(rm(:,1), rm(:,c));
+    ok = isfinite(rm(:,1)) & isfinite(rm(:,c));
+    if sum(ok) >= 5, p(c-1) = signrank(rm(ok,1), rm(ok,c)); else, p(c-1) = NaN; end
     fprintf('%-18s %+8.1f%% %+8.1f%% %+8.1f%% %+8.1f%% %9d/%d %10.2e\n', names{c}, 100*(m(c)/m(1)-1), ...
         100*(it(c)/it(1)-1), 100*(ch(c)/ch(1)-1), 100*(ef(c)/ef(1)-1), sum(rm(:,1) < rm(:,c)), MC, p(c-1));
 end
@@ -77,6 +84,34 @@ if isfield(F,'FS')
     fprintf('Funnel sweep saturated samples (%%):\n'); disp([F.rho_grid(:) F.FS]);
     fprintf('Funnel sweep: trials that left the funnel:\n'); disp([F.rho_grid(:) F.FN]);
     fprintf('Funnel sweep: of these, saturated before the first violation:\n'); disp([F.rho_grid(:) F.FB]);
+end
+if isfield(F,'FD')
+    fprintf('Funnel sweep columns: %s\n', strjoin(F.swnames, ' | '));
+    fprintf('Funnel sweep: trials that lost stability (max|e| > 1 rad):\n'); disp([F.rho_grid(:) F.FD]);
+    fprintf('Funnel sweep: trials that left the widened funnel:\n'); disp([F.rho_grid(:) F.FW]);
+    fprintf('Funnel sweep: largest widening (mrad):\n'); disp([F.rho_grid(:) 1e3*F.FE]);
+end
+
+% ---- robustness test (protocol fixed in advance) ----
+if exist(fullfile(RES,'robust_results.mat'),'file')
+    B = load(fullfile(RES,'robust_results.mat'));
+    fprintf('\nRobustness test, %d trials per condition; columns: %s\n', B.NT, strjoin(B.runs(:,3)', ' | '));
+    for ic = 1:size(B.conds,1)
+        fprintf('  %-15s left funnel %s | diverged %s\n', B.conds{ic,1}, mat2str(B.RB.LEFT(ic,:)), mat2str(B.RB.DIV(ic,:)));
+        fprintf('  %-15s RMSE [mrad] %s\n', '', mat2str(round(1e3*B.RB.RMSE(ic,:),1)));
+    end
+    fprintf('  widening (proposed): max [mrad] %s, left widened funnel %s\n', mat2str(round(1e3*B.RB.ETAMAX(:,1)',1)), ...
+        mat2str(B.RB.LEFTW(:,1)'));
+end
+
+% ---- critical funnel width ----
+if exist(fullfile(RES,'critical_width.mat'),'file')
+    C = load(fullfile(RES,'critical_width.mat'));
+    fprintf('\nCritical width: predicted narrowest final width and trials outside the funnel (of %d) per width\n', C.NT);
+    fprintf('  widths %s\n', mat2str(C.rg));
+    for i = 1:size(C.cfgs,1)
+        fprintf('  %-28s pred %.4f  unstable below rho_c: %d  %s\n', C.cfgs{i,1}, C.PRED(i), C.MONO(i), mat2str(C.OUT(i,:)));
+    end
 end
 
 % typical-trial statistics: run FJ_PPC_ETC_v2 with FIGS_ONLY=1 VERIFY=1
