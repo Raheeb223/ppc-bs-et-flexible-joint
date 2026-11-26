@@ -8,7 +8,9 @@
 %  * Step 2: tau* = Mh*dalpha + Ch*alpha + Gh + Bh*dq - Lam*R*eps - kappa*Mh*z
 %  * payload law  dmp = Proj(-gam*Yp'*z - sig*mp), Yp = M1*dalpha + C1*alpha + G1
 %  * stiffness law dK = Proj(Gam_K*diag(delta*)*z - sig*(K-K0)), delta* = K^-1 tau*
-%  * event trigger on the set-point tau*: ||tau*_k - tau*|| >= d1 + d2*exp(-d3 t)
+%  * event trigger on the set-point tau*: ||tau*_k - tau*|| >= d1 + d2*exp(-d3 t),
+%    plus a guard on the drift of the transmitted stiffness estimate,
+%    max|Khat - Khat_k| >= dK (needed in the proof; it never fires in the study)
 %  * joint-drive servo with a 2nd-order command filter on the deflection
 %    (replaces steps 3-4 of conventional flexible-joint backstepping)
 %
@@ -41,7 +43,8 @@ if strcmp(getenv('FIGS_ONLY'),'1')     % redraw figures from saved results
     R3 = load(fullfile(RESDIR,'funnel_sweep.mat'));
     TR = make_trial(S, MC); L = cell(1,nC);
     for c = 1:nC, L{c} = sim_ctrl(c, S, TR, struct()); end
-    make_figures(S, L, TR, A, names, SW, FIGDIR, R3.rho_grid, R3.FV, R3.FR);
+    if ~isfield(R3,'FS'), R3.FS = NaN(size(R3.FV)); end   % results saved before FS was recorded
+    make_figures(S, L, TR, A, names, SW, FIGDIR, R3.rho_grid, R3.FV, R3.FR, R3.FS);
     fprintf('Figures redrawn in %s\n', FIGDIR);
     if strcmp(getenv('VERIFY'),'1'), typical_trial_stats(S, L, TR, names); end
     return
@@ -95,23 +98,31 @@ end
 save(fullfile(RESDIR,'sweep_results.mat'), 'SW', 'd1_grid', 'eps0_grid');
 
 %% ---------------- funnel-width sweep (feasibility limits) ----------------
+% FV: mean % of samples outside the funnel; FR: median RMSE sum; FS: mean % of
+% saturated samples (actuator-feasibility condition violated); FN: trials that
+% left the funnel; FB: of these, trials in which the actuator saturated before
+% the first funnel violation.
 rho_grid = [0.04 0.05 0.06 0.08 0.10 0.12];
-FV = zeros(numel(rho_grid), nC); FR = zeros(numel(rho_grid), nC);
+FV = zeros(numel(rho_grid), nC); FR = FV; FS = FV; FN = FV; FB = FV;
 for g = 1:numel(rho_grid)
     Sg = set_funnel(S, rho_grid(g)*[1;1]);
-    pv = zeros(NSWEEP, nC); rr = zeros(NSWEEP, nC);
+    pv = zeros(NSWEEP, nC); rr = pv; ps = pv; nv = pv; sb = pv;
     parfor tr = 1:NSWEEP
-        TR = make_trial(Sg, 2000+tr); row = zeros(1,nC); rrow = zeros(1,nC);
+        TR = make_trial(Sg, 2000+tr); row = zeros(1,nC); rrow = row; srow = row; vrow = row; brow = row;
         for c = 1:nC
             Lc = sim_ctrl(c, Sg, TR, struct());
             v = abs(Lc.e) >= Sg.RHO1; row(c) = 100*mean(v(:)); rrow(c) = rmse_sum(Lc);
+            srow(c) = 100*mean(Lc.sat);
+            iv = find(any(v,1),1); is = find(Lc.sat,1);
+            vrow(c) = ~isempty(iv); brow(c) = ~isempty(iv) && ~isempty(is) && is < iv;
         end
-        pv(tr,:) = row; rr(tr,:) = rrow;
+        pv(tr,:) = row; rr(tr,:) = rrow; ps(tr,:) = srow; nv(tr,:) = vrow; sb(tr,:) = brow;
     end
-    FV(g,:) = mean(pv,1); FR(g,:) = median(rr,1);
+    FV(g,:) = mean(pv,1); FR(g,:) = median(rr,1); FS(g,:) = mean(ps,1);
+    FN(g,:) = sum(nv,1); FB(g,:) = sum(sb,1);
     fprintf('  funnel sweep rho_inf=%.2f done\n', rho_grid(g));
 end
-save(fullfile(RESDIR,'funnel_sweep.mat'), 'FV', 'FR', 'rho_grid', 'names');
+save(fullfile(RESDIR,'funnel_sweep.mat'), 'FV', 'FR', 'FS', 'FN', 'FB', 'rho_grid', 'names');
 
 %% ---------------- report ----------------
 report(A, names, MC, SW, d1_grid, eps0_grid, RESDIR);
@@ -120,10 +131,16 @@ fprintf(fid,'\nFunnel sweep: mean violation %% (rows rho_inf, cols controllers)\
 for g = 1:numel(rho_grid), fprintf(fid,'%5.2f ',rho_grid(g)); fprintf(fid,'%9.3f',FV(g,:)); fprintf(fid,'\n'); end
 fprintf(fid,'Median RMSE sum (rad)\n');
 for g = 1:numel(rho_grid), fprintf(fid,'%5.2f ',rho_grid(g)); fprintf(fid,'%9.4f',FR(g,:)); fprintf(fid,'\n'); end
+fprintf(fid,'Mean saturated samples %%\n');
+for g = 1:numel(rho_grid), fprintf(fid,'%5.2f ',rho_grid(g)); fprintf(fid,'%9.3f',FS(g,:)); fprintf(fid,'\n'); end
+fprintf(fid,'Trials that left the funnel / of these, saturated before the first violation (of %d)\n', NSWEEP);
+for g = 1:numel(rho_grid)
+    fprintf(fid,'%5.2f ',rho_grid(g)); fprintf(fid,'%6d/%-3d',[FN(g,:); FB(g,:)]); fprintf(fid,'\n');
+end
 fclose(fid);
 
 %% ---------------- figures ----------------
-make_figures(S, Lsave, TRsave, A, names, SW, FIGDIR, rho_grid, FV, FR);
+make_figures(S, Lsave, TRsave, A, names, SW, FIGDIR, rho_grid, FV, FR, FS);
 fprintf('Done. Figures in %s, results in %s\n', FIGDIR, RESDIR);
 end
 
@@ -159,6 +176,7 @@ function S = setup()
     S.kp = 400; S.kv = 40; S.wf = 60;
     % trigger and actuator
     S.d1 = 1.2; S.d2 = 2.0; S.d3 = 0.5; S.et_sig = 0.05; S.et_eps0 = 0.3;
+    S.dK = 1.0;                              % stiffness-drift guard of the trigger [N m/rad]
     S.umax = 60; S.tau_lp = 0.004;
     % baselines (unchanged laws)
     S.Kp = diag([70,65]); S.Ki = diag([12,10]); S.Kd = diag([18,15]); S.ei_max = 3.0;
@@ -221,7 +239,7 @@ function L = sim_ctrl(c, S, TR, opt)
     L.e = zeros(2,N); L.ua = zeros(2,N); L.uc = zeros(2,N);
     L.eps1 = zeros(2,N); L.epsz = zeros(2,N); L.xi1 = zeros(2,N);
     L.mph = zeros(1,N); L.Kh = zeros(2,N); L.trig = false(1,N); L.sat = false(1,N);
-    L.inner = zeros(1,N);
+    L.inner = zeros(1,N); L.kdrift = zeros(1,N); L.trigK = false(1,N);
     vqf = TR.x0(3:4); uf = zeros(2,1); th_h = zeros(2,1); aq_h = zeros(2,1); K_h = S.K0;
     df = zeros(2,1); dfd = zeros(2,1);
     mph = 0; Kh = S.K0; ei = zeros(2,1);
@@ -279,11 +297,14 @@ function L = sim_ctrl(c, S, TR, opt)
             a_q = a_ff;                                  % link-acceleration command
         end
         % ---- event trigger on the controller-to-joint-drive channel ----
+        kd = max(abs(Ku-K_h)); L.kdrift(k) = kd; fireK = kd >= S.dK;   % stiffness-drift guard
         switch trig
-            case 'abs', fire = first || norm(th_h-tau_s) >= d1 + S.d2*exp(-S.d3*tk);
-            case 'rel', fire = first || norm(th_h-tau_s) >= S.et_sig*norm(tau_s) + eps0;
-            otherwise,  fire = true;
+            case 'abs', fireT = norm(th_h-tau_s) >= d1 + S.d2*exp(-S.d3*tk);
+            case 'rel', fireT = norm(th_h-tau_s) >= S.et_sig*norm(tau_s) + eps0;
+            otherwise,  fireT = true;
         end
+        fire = first || fireT || fireK;
+        L.trigK(k) = fireK && ~fireT && ~first;                 % event caused by the guard only
         if fire, th_h = tau_s; aq_h = a_q; K_h = Ku; L.trig(k) = true; end
         % ---- local joint-drive servo (runs every sample on local sensors) ----
         dstar = th_h./K_h; thstar = qm + dstar;          % desired deflection / motor angle
@@ -309,7 +330,8 @@ function M = metrics(S, L, TR)
     t = S.t; Ts = S.Ts; nC = numel(L);
     z = zeros(1,nC);
     M = struct('RMSE1',z,'RMSE2',z,'MAXE1',z,'MAXE2',z,'CHAT',z,'PVIOL',z,'PVIOLT',z, ...
-        'ITAE',z,'EFF',z,'STEP',z,'TRIG',z,'MIET',z,'SAT',z,'XIMAX',z,'INNER',z);
+        'ITAE',z,'EFF',z,'STEP',z,'TRIG',z,'MIET',z,'SAT',z,'XIMAX',z,'INNER',z, ...
+        'KDRIFT',z,'KTRIG',z);
     wstep = false(size(t)); for s = S.steps, wstep = wstep | (t>=s & t<s+0.6); end
     for c = 1:nC
         E = L{c}.e; U = L{c}.ua;
@@ -331,6 +353,8 @@ function M = metrics(S, L, TR)
         M.SAT(c) = 100*mean(L{c}.sat);
         M.XIMAX(c) = max(abs(L{c}.xi1(:)));
         M.INNER(c) = max(L{c}.inner(t>0.5));
+        M.KDRIFT(c) = max(L{c}.kdrift);                       % largest drift of Khat between events
+        M.KTRIG(c) = 100*sum(L{c}.trigK)/max(1,sum(L{c}.trig)); % % of events due to the guard only
     end
 end
 
@@ -376,7 +400,8 @@ function report(A, names, MC, SW, d1_grid, eps0_grid, RESDIR)
         'MAXE2','Max err q2 [rad]'; 'CHAT','Chattering [Nm/s]'; 'ITAE','ITAE';
         'EFF','Effort [N2m2s]'; 'PVIOL','PPC viol [%]'; 'PVIOLT','PPC viol steps [%]';
         'STEP','Step peak [rad]'; 'TRIG','Trigger rate [%]'; 'MIET','MIET [s]';
-        'SAT','Saturated [%]'; 'XIMAX','max|e|/rho'; 'INNER','max|th-th*| [rad]'};
+        'SAT','Saturated [%]'; 'XIMAX','max|e|/rho'; 'INNER','max|th-th*| [rad]';
+        'KDRIFT','max|Kh-Kh_k| [Nm/rad]'; 'KTRIG','Guard-only [% events]'};
     o2(fid, 'MC trials: %d\n%-22s', MC, 'Metric'); o2(fid, '%-20s', names{:}); o2(fid, '\n');
     for i = 1:size(rows,1)
         X = A.(rows{i,1}); o2(fid, '%-22s', rows{i,2});
@@ -407,7 +432,7 @@ function p = sr(a,b)
     d = a-b; if all(abs(d) < 1e-12), p = 1; else, p = signrank(a,b); end
 end
 
-function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR)
+function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR, FS)
     set(groot,'defaultAxesFontSize',8,'defaultTextFontSize',8,'defaultLineLineWidth',1.1, ...
         'defaultAxesFontName','Helvetica','defaultLegendFontSize',8,'defaultAxesTickDir','out');
     % one colour + line style per controller (readable in greyscale)
@@ -456,7 +481,8 @@ function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR)
     nexttile(tl); hold on; box on; grid on; nf = 2^nextpow2(S.N);
     for c = ct
         U = fft(L{c}.ua(1,:)-mean(L{c}.ua(1,:)),nf); fr = (0:nf/2-1)/(nf*S.Ts);
-        mg = smoothdata(2*abs(U(1:nf/2))/nf,'movmean',31); plot(fr(2:end),mg(2:end),'Color',col(c,:),'LineWidth',1.3,'DisplayName',names{c});
+        mg = smoothdata(2*abs(U(1:nf/2))/nf,'movmean',31);
+        plot(fr(2:end),mg(2:end),'Color',col(c,:),'LineStyle',ls{c},'LineWidth',1.3,'DisplayName',names{c});
     end
     set(gca,'YScale','log'); xlim([0 100]); xlabel('Frequency (Hz)'); ylabel('|FFT(u_1)| (N m), smoothed');
     title('(c) Torque spectrum, joint 1','FontWeight','normal');
@@ -535,7 +561,7 @@ function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR)
         ok = cv{i}(:,2) < 0.1; plot(cv{i}(ok,1), cv{i}(ok,2), st{i}{:});
         if any(~ok)
             x = cv{i}(~ok,1);
-            plot(x, 0.038*ones(size(x)), 'kx','MarkerSize',9,'LineWidth',1.5,'DisplayName','unstable (RMSE > 1 rad)');
+            plot(x, 0.038*ones(size(x)), 'kx','MarkerSize',9,'LineWidth',1.5,'DisplayName','off scale (mean RMSE > 0.1 rad)');
         end
     end
     ylim([0.015 0.04]);
@@ -545,18 +571,20 @@ function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR)
 
     % --- funnel-width sweep: annotated grids (no overlapping curves) ---
     f = newfig(W2, 7.2);
-    tl = tiledlayout(f,1,2,'TileSpacing','compact','Padding','compact');
+    tl = tiledlayout(f,1,3,'TileSpacing','compact','Padding','compact');
     lab7 = {'Proposed','PID+AW','SMC','BS','NFTSMC','ET-PPC','No adapt.'};
-    D = {FV.', '(a) Funnel violation (% of samples)', '%.1f'; FR.', '(b) Median RMSE_{sum} (rad)', '%.3f'};
-    for i = 1:2
+    D = {FV.', '(a) Funnel violation (%)', '%.1f'; 1e3*FR.', '(b) Median RMSE_{sum} (mrad)', '%.0f'; ...
+         FS.', '(c) Saturated samples (%)', '%.1f'};
+    for i = 1:3
         ax = nexttile(tl); M = D{i,1};
         imagesc(ax, log10(max(M,1e-3))); colormap(ax, flipud(gray(256))*0.7+0.3);
         lo = log10(max(min(M(:)),1e-3)); hi = log10(max(M(:))); if hi <= lo, hi = lo + 1; end
         caxis(ax, [lo hi]);
         for r = 1:size(M,1)
             for c = 1:size(M,2)
-                v = M(r,c); s = sprintf(D{i,3}, v); if i==1 && v==0, s = '0'; end
-                if i==1, bad = v > 0; else, bad = v > 0.1; end
+                v = M(r,c); s = sprintf(D{i,3}, v);
+                if i~=2 && v==0, s = '0'; elseif i~=2 && v < 0.05, s = '<0.1'; end
+                if i~=2, bad = v > 0; else, bad = v > 100; end
                 fw = 'normal'; if bad, fw = 'bold'; end
                 tc = 'k'; if (log10(max(v,1e-3))-lo)/(hi-lo) > 0.5, tc = 'w'; end
                 text(ax, c, r, s, 'HorizontalAlignment','center','FontSize',7.5,'FontWeight',fw,'Color',tc);
@@ -565,7 +593,7 @@ function make_figures(S, L, TR, A, names, SW, FIGDIR, rho_grid, FV, FR)
         set(ax,'XTick',1:numel(rho_grid),'XTickLabel',compose('%.2f',rho_grid), ...
             'YTick',1:7,'YTickLabel',lab7,'TickLength',[0 0]);
         xlabel(ax,'Funnel width \rho_\infty (rad)'); title(ax, D{i,2},'FontWeight','normal');
-        if i==2, set(ax,'YTickLabel',[]); end
+        if i>1, set(ax,'YTickLabel',[]); end
         ic = find(abs(rho_grid - S.rhoi(1)) < 1e-9, 1);   % outline the main-study funnel width
         if ~isempty(ic)
             rectangle(ax,'Position',[ic-0.46 0.54 0.92 size(M,1)-0.08],'EdgeColor','k','LineWidth',1.1);
