@@ -1,0 +1,6 @@
+MF-PPC under original-paper conditions (base gains, seeds 5001-5010)
+condition                                  MF-PPC left/div/RMSE       Proposed left/div/RMSE
+shared setup (as in the study)             10     10        NaN          0      0       21.4
+ideal actuator, start at rest              10     10        NaN          0      0       15.6
++ no measurement noise                     10     10        NaN          0      0       20.0
++ no disturbance                           10     10        NaN          0      0       20.3

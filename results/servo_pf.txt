@@ -1,0 +1,9 @@
+Servo P-term on delta*_k (current) vs on the filtered delta_f
+P-term reference         left   div.    RMSEsum max|e|/rho    sat %
+delta*_k (current)          0      0      20.69      0.326    0.000
+delta_f                     0      0      20.44      0.391    0.000
+
+Fixed funnel, trials (of 10) that left the funnel
+rho_inf                 0.040  0.045  0.050  0.055  0.060  0.065  0.070
+delta*_k (current)         10     10     10     10      0      0      0
+delta_f                    10     10     10      8      0      0      0

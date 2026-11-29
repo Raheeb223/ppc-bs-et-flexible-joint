@@ -1,0 +1,12 @@
+Narrowest funnel with the measurement model (velocity filter, ZOH delay)
+configuration                     rho* rho*_meas         observed   gap rho*   gap meas
+Proposed                        0.0509    0.0506    (0.055, 0.060]       8.1%       8.6%
+Proposed, Lambda/2              0.0360    0.0358    (0.045, 0.050]      25.1%      25.7%
+Proposed, k_p = 225             0.0590    0.0602    (0.060, 0.065]       1.7%      -0.3%
+Proposed, k_p = 900             0.0487    0.0480    (0.055, 0.060]      13.0%      14.6%
+ET-PPC                          0.0522    0.0546    (0.055, 0.060]       5.3%       0.7%
+Proposed, no torque limit       0.0509    0.0506    (0.055, 0.060]       8.1%       8.6%
+Proposed, Lambda x2             0.0720    0.0716    (0.075, 0.080]       4.2%       4.8%
+Proposed, k_1 = 4               0.0500    0.0496    (0.060, 0.065]      20.0%      20.9%
+Proposed, omega_f = 40          0.0527    0.0525    (0.060, 0.065]      13.8%      14.2%
+(gap: lower end of the observed interval relative to the prediction)

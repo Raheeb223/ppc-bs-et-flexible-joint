@@ -71,6 +71,15 @@ end
 if strcmp(getenv('LONGSAT'),'1')       % long-horizon saturation test (protocol: results/longsat_protocol.md)
     longsat_test(S, RESDIR); return
 end
+if strcmp(getenv('SERVOPF'),'1')       % servo P-term on the filtered deflection
+    servo_pf_test(S, RESDIR); return
+end
+if strcmp(getenv('MFORIG'),'1')        % MF-PPC under the conditions of its original paper
+    mf_original(S, RESDIR); return
+end
+if strcmp(getenv('CRITW3'),'1')        % critical width with the measurement model (velocity filter, ZOH)
+    critical_width3(S, RESDIR); return
+end
 if ~isempty(getenv('CRITW2'))          % refined critical width: CRITW2=pred, then CRITW2=grid
     critical_width2(S, RESDIR, getenv('CRITW2')); return
 end
@@ -239,7 +248,7 @@ function S = setup()
     % trigger and actuator
     S.d1 = 1.2; S.d2 = 2.0; S.d3 = 0.5; S.et_sig = 0.05; S.et_eps0 = 0.3;
     S.dK = 1.0;                              % stiffness-drift guard of the trigger [N m/rad]
-    S.umax = 60; S.tau_lp = 0.004;
+    S.umax = 60; S.tau_lp = 0.004; S.servo_pf = 0;   % 1: servo P-term on the filtered deflection
     % baselines: laws and base gains of the first version of the study
     S.Kp = diag([70,65]); S.Ki = diag([12,10]); S.Kd = diag([18,15]); S.ei_max = 3.0;
     S.c_smc = [14;12]; S.Ks_smc = [5;5]; S.phi_smc = 0.02;
@@ -949,6 +958,109 @@ function A = lin_A_gf(S, c, mp, rho, q, HM)
     U(:,ie) = -K + J*(Ae + Fe + S.kp*I + S.kp*De); U(:,iv) = J*(Av + Fv + S.kv*I + S.kp*Dv);
     U(:,it) = K - J*S.kp; U(:,iw) = B - J*S.kv; U(:,id) = J*Fd; U(:,idd) = J*(Fdd + S.kv*I);
     A(iu,:) = U/S.tau_lp; A(iu,iu) = A(iu,iu) - I/S.tau_lp;                              % actuator lag
+    if isfield(S,'lin_meas') && S.lin_meas
+        % measurement model of the simulation: link-velocity low-pass filter
+        % (pole -ln(1-lp_v)/Ts) and the half-sample delay of the zero-order
+        % hold (first-order Pade); the controller sees the filtered velocity
+        pv = -log(1-S.lp_v)/S.Ts; Td = S.Ts/2; N0 = 7*n; ivf = N0+(1:n); iz = N0+n+(1:n);
+        A2 = zeros(N0+2*n); A2(1:N0,1:N0) = A;
+        A2(idd,ivf) = A(idd,iv); A2(idd,iv) = 0;
+        U2 = zeros(n,N0+2*n); U2(:,1:N0) = U; U2(:,ivf) = U(:,iv); U2(:,iv) = 0;
+        A2(ivf,iv) = pv*I; A2(ivf,ivf) = -pv*I;
+        A2(iz,:) = (4/Td)*U2; A2(iz,iz) = A2(iz,iz) - (2/Td)*I;     % w' = (2/Td)(2u_c - w)
+        A2(iu,:) = -U2/S.tau_lp; A2(iu,iz) = A2(iu,iz) + I/S.tau_lp; % lag input w - u_c
+        A2(iu,iu) = A2(iu,iu) - I/S.tau_lp;
+        A = A2;
+    end
+end
+
+function mf_original(S, RESDIR)
+    % MF-PPC under conditions closer to its original paper: ideal actuator
+    % (no lag, no torque limit), start at rest on the reference; then also
+    % without measurement noise and without the link disturbance.
+    % Base gains, nominal funnel, seeds 5001-5010; the proposed controller for reference.
+    cnd = {'shared setup (as in the study)', 0, 0, 0; 'ideal actuator, start at rest', 1, 0, 0; ...
+           '+ no measurement noise', 1, 1, 0; '+ no disturbance', 1, 1, 1};
+    NT = 10; cs = [8 1]; R = zeros(size(cnd,1), numel(cs), 3);
+    for ic = 1:size(cnd,1)
+        Si = S;
+        if cnd{ic,2}, Si.tau_lp = Si.Ts; Si.umax = 1e9; end
+        for jc = 1:numel(cs)
+            V = zeros(NT,3);
+            parfor tr = 1:NT
+                TR = make_trial(Si, 5000+tr);
+                if cnd{ic,2}, TR.x0 = zeros(8,1); end
+                if cnd{ic,3}, TR.NQ(:) = 0; TR.NVQ(:) = 0; TR.NTH(:) = 0; TR.NVTH(:) = 0; end
+                if cnd{ic,4}, TR.TD(:) = 0; end
+                L = sim_ctrl(cs(jc), Si, TR, struct('aw',0));
+                dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+                lf = dv || any(any(abs(L.e) >= Si.RHO1));
+                rm = NaN; if ~dv, rm = 1e3*sum(sqrt(mean(L.e.^2,2))); end
+                V(tr,:) = [lf dv rm];
+            end
+            R(ic,jc,:) = [sum(V(:,1)) sum(V(:,2)) mean(V(~V(:,2),3))];
+        end
+    end
+    fid = fopen(fullfile(RESDIR,'mf_original.txt'),'w');
+    o2(fid, 'MF-PPC under original-paper conditions (base gains, seeds 5001-%d)\n', 5000+NT);
+    o2(fid, '%-34s %28s %28s\n', 'condition', 'MF-PPC left/div/RMSE', 'Proposed left/div/RMSE');
+    for ic = 1:size(cnd,1)
+        o2(fid, '%-34s %10d %6d %10.1f %10d %6d %10.1f\n', cnd{ic,1}, R(ic,1,1), R(ic,1,2), R(ic,1,3), R(ic,2,1), R(ic,2,2), R(ic,2,3));
+    end
+    fclose(fid);
+end
+
+function servo_pf_test(S, RESDIR)
+    % Servo P-term on the filtered deflection delta_f instead of delta*_k:
+    % 50 Monte-Carlo trials (seeds 1-50) and fixed-funnel widths (seeds 5001-5010)
+    NT = 50; rg = 0.040:0.005:0.070; NW = 10; R = zeros(2,5); W = zeros(2,numel(rg));
+    for v = 0:1
+        Sv = S; Sv.servo_pf = v; Q = zeros(NT,5);
+        parfor tr = 1:NT
+            L = sim_ctrl(1, Sv, make_trial(Sv, tr), struct());
+            dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+            Q(tr,:) = [any(any(abs(L.e) >= Sv.RHO1)) dv 1e3*sum(sqrt(mean(L.e.^2,2))) max(max(abs(L.e)./Sv.RHO1)) 100*mean(L.sat)];
+        end
+        R(v+1,:) = [sum(Q(:,1)) sum(Q(:,2)) mean(Q(:,3)) max(Q(:,4)) mean(Q(:,5))];
+        for j = 1:numel(rg)
+            Sw = set_funnel(Sv, rg(j)*[1;1]); V = zeros(NW,1);
+            parfor tr = 1:NW
+                L = sim_ctrl(1, Sw, make_trial(Sw, 5000+tr), struct('aw',0));
+                V(tr) = ~all(isfinite(L.e(:))) || any(any(abs(L.e) >= Sw.RHO1));
+            end
+            W(v+1,j) = sum(V);
+        end
+    end
+    fid = fopen(fullfile(RESDIR,'servo_pf.txt'),'w');
+    o2(fid, 'Servo P-term on delta*_k (current) vs on the filtered delta_f\n');
+    o2(fid, '%-22s %6s %6s %10s %10s %8s\n', 'P-term reference', 'left', 'div.', 'RMSEsum', 'max|e|/rho', 'sat %');
+    nm = {'delta*_k (current)', 'delta_f'};
+    for v = 1:2, o2(fid, '%-22s %6d %6d %10.2f %10.3f %8.3f\n', nm{v}, R(v,1), R(v,2), R(v,3), R(v,4), R(v,5)); end
+    o2(fid, '\nFixed funnel, trials (of %d) that left the funnel\n%-22s', NW, 'rho_inf'); o2(fid, '%7.3f', rg); o2(fid, '\n');
+    for v = 1:2, o2(fid, '%-22s', nm{v}); o2(fid, '%7d', W(v,:)); o2(fid, '\n'); end
+    fclose(fid);
+end
+
+function critical_width3(S, RESDIR)
+    % Proposition 1 with the measurement model of the simulation (velocity
+    % filter, zero-order hold) vs. the observed limits of critical_width2
+    cfgs = critw2_cfgs(S); nc = size(cfgs,1); G = load(fullfile(RESDIR,'critical_width2.mat'));
+    P0 = zeros(nc,1); P1 = P0;
+    for i = 1:nc
+        Si = apply_cfg(S, cfgs{i,3});
+        Si.lin_meas = 0; P0(i) = predicted_width(Si, cfgs{i,2});
+        Si.lin_meas = 1; P1(i) = predicted_width(Si, cfgs{i,2});
+    end
+    fid = fopen(fullfile(RESDIR,'critical_width3.txt'),'w');
+    o2(fid, 'Narrowest funnel with the measurement model (velocity filter, ZOH delay)\n');
+    o2(fid, '%-28s %9s %9s %16s %10s %10s\n', 'configuration', 'rho*', 'rho*_meas', 'observed', 'gap rho*', 'gap meas');
+    for i = 1:nc
+        lo = G.W(i) - 0.005;
+        o2(fid, '%-28s %9.4f %9.4f    (%.3f, %.3f] %9.1f%% %9.1f%%\n', strrep(cfgs{i,1},'\',''), P0(i), P1(i), ...
+            lo, G.W(i), 100*(lo/P0(i)-1), 100*(lo/P1(i)-1));
+    end
+    o2(fid, '(gap: lower end of the observed interval relative to the prediction)\n');
+    fclose(fid);
 end
 
 function S = set_funnel(S, rhoi)
@@ -1119,7 +1231,8 @@ function L = sim_ctrl(c, S, TR, opt)
         dstar = th_d./K_d; thstar = qm + dstar;          % desired deflection / motor angle
         if first, df = dstar; dfd = zeros(2,1); end
         dfdd = S.wf^2*(dstar-df) - 2*S.wf*dfd;           % 2nd-order command filter
-        u = K_d.*(thm-qm) + S.Bm.*dthm + S.Jm.*(aq_d + dfdd - S.kp*(thm-thstar) - S.kv*(dthm-dq-dfd));
+        if S.servo_pf, pref = qm + df; else, pref = thstar; end
+        u = K_d.*(thm-qm) + S.Bm.*dthm + S.Jm.*(aq_d + dfdd - S.kp*(thm-pref) - S.kv*(dthm-dq-dfd));
         df = df + Ts*dfd; dfd = dfd + Ts*dfdd;
         L.inner(k) = norm(thm-thstar);
         % ---- saturation and actuator ----
