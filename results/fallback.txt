@@ -1,0 +1,107 @@
+Switch to PID+AW when the widening reaches its bound (protocol in fallback_protocol.md), 20 trials per condition, seeds 6001-6020
+
+left the funnel (trials)
+                          Proposed  Prop. + fallback            PID+AW
+Pulse  2.5 Nm                    0                 0                 0
+Pulse  5.0 Nm                    0                 0                 0
+Pulse 10.0 Nm                    3                 3                 3
+Pulse 15.0 Nm                    8                 8                 8
+Pulse 20.0 Nm                   16                16                19
+Pulse 30.0 Nm                   20                20                20
+Step  2.5 Nm                     0                 0                 0
+Step  5.0 Nm                     0                 0                 0
+Step 10.0 Nm                     3                 6                 8
+Step 15.0 Nm                    11                13                19
+Step 20.0 Nm                    20                20                20
+Step 30.0 Nm                    20                20                20
+
+lost stability (trials)
+                          Proposed  Prop. + fallback            PID+AW
+Pulse  2.5 Nm                    0                 0                 0
+Pulse  5.0 Nm                    0                 0                 0
+Pulse 10.0 Nm                    0                 0                 0
+Pulse 15.0 Nm                    1                 1                 0
+Pulse 20.0 Nm                    8                 0                 0
+Pulse 30.0 Nm                   17                 1                 0
+Step  2.5 Nm                     0                 0                 0
+Step  5.0 Nm                     0                 0                 0
+Step 10.0 Nm                     0                 0                 0
+Step 15.0 Nm                     6                 0                 0
+Step 20.0 Nm                    11                 0                 0
+Step 30.0 Nm                    20                 1                 0
+
+median peak max|e|/rho
+                          Proposed  Prop. + fallback            PID+AW
+Pulse  2.5 Nm                 0.27              0.27              0.27
+Pulse  5.0 Nm                 0.33              0.33              0.30
+Pulse 10.0 Nm                 0.58              0.58              0.57
+Pulse 15.0 Nm                 0.85              0.85              0.86
+Pulse 20.0 Nm                 1.08              1.08              1.16
+Pulse 30.0 Nm              1565.21              1.73              1.75
+Step  2.5 Nm                  0.29              0.29              0.29
+Step  5.0 Nm                  0.40              0.40              0.44
+Step 10.0 Nm                  0.71              0.76              0.76
+Step 15.0 Nm                  1.02              1.11              1.11
+Step 20.0 Nm                579.48              1.51              1.46
+Step 30.0 Nm               1983.55              2.89              2.17
+
+RMSE sum, kept trials [mrad]
+                          Proposed  Prop. + fallback            PID+AW
+Pulse  2.5 Nm                 20.8              20.8              19.0
+Pulse  5.0 Nm                 21.0              21.0              19.2
+Pulse 10.0 Nm                 21.7              22.6              19.8
+Pulse 15.0 Nm                 23.0              24.1              20.7
+Pulse 20.0 Nm                 22.8              25.4              21.9
+Pulse 30.0 Nm                 24.0              29.4              25.1
+Step  2.5 Nm                  21.1              21.1              20.3
+Step  5.0 Nm                  22.2              22.2              23.6
+Step 10.0 Nm                  29.9              32.0              33.0
+Step 15.0 Nm                  37.5              47.9              44.0
+Step 20.0 Nm                  48.0              57.7              55.6
+Step 30.0 Nm                   NaN              84.9              80.4
+
+Switched controller: trials that switched, median switching time after the onset of the disturbance [s]
+Pulse  2.5 Nm         0        NaN
+Pulse  5.0 Nm         0        NaN
+Pulse 10.0 Nm         8      0.039
+Pulse 15.0 Nm        14      0.031
+Pulse 20.0 Nm        19      0.037
+Pulse 30.0 Nm        20      0.027
+Step  2.5 Nm          0        NaN
+Step  5.0 Nm          0        NaN
+Step 10.0 Nm          9      0.039
+Step 15.0 Nm         15      0.031
+Step 20.0 Nm         20      0.037
+Step 30.0 Nm         20      0.027
+
+Exact McNemar test (two-sided), left the funnel (trials); b/c p: b = trials only the switched controller failed, c = trials only the other failed
+                      fallback vs PID+AW    fallback vs Proposed
+Pulse  2.5 Nm                    0/0 p=1                 0/0 p=1
+Pulse  5.0 Nm                    0/0 p=1                 0/0 p=1
+Pulse 10.0 Nm                    0/0 p=1                 0/0 p=1
+Pulse 15.0 Nm                    0/0 p=1                 0/0 p=1
+Pulse 20.0 Nm                 0/3 p=0.25                 0/0 p=1
+Pulse 30.0 Nm                    0/0 p=1                 0/0 p=1
+Step  2.5 Nm                     0/0 p=1                 0/0 p=1
+Step  5.0 Nm                     0/0 p=1                 0/0 p=1
+Step 10.0 Nm                   0/2 p=0.5              3/0 p=0.25
+Step 15.0 Nm                0/6 p=0.0313               2/0 p=0.5
+Step 20.0 Nm                     0/0 p=1                 0/0 p=1
+Step 30.0 Nm                     0/0 p=1                 0/0 p=1
+
+Exact McNemar test (two-sided), lost stability (trials); b/c p: b = trials only the switched controller failed, c = trials only the other failed
+                      fallback vs PID+AW    fallback vs Proposed
+Pulse  2.5 Nm                    0/0 p=1                 0/0 p=1
+Pulse  5.0 Nm                    0/0 p=1                 0/0 p=1
+Pulse 10.0 Nm                    0/0 p=1                 0/0 p=1
+Pulse 15.0 Nm                    1/0 p=1                 0/0 p=1
+Pulse 20.0 Nm                    0/0 p=1           0/8 p=0.00781
+Pulse 30.0 Nm                    1/0 p=1         0/16 p=3.05e-05
+Step  2.5 Nm                     0/0 p=1                 0/0 p=1
+Step  5.0 Nm                     0/0 p=1                 0/0 p=1
+Step 10.0 Nm                     0/0 p=1                 0/0 p=1
+Step 15.0 Nm                     0/0 p=1            0/6 p=0.0313
+Step 20.0 Nm                     0/0 p=1         0/11 p=0.000977
+Step 30.0 Nm                     1/0 p=1         0/19 p=3.81e-06
+
+Nominal check, 50 Monte-Carlo trials (seeds 1-50): switches 0, max |RMSE difference| 0 mrad, max |e difference| 0 rad

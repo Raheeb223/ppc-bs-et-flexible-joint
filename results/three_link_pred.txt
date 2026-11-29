@@ -1,0 +1,2 @@
+Three-link arm, stage pred (29-Nov-2026 20:20:00), before the grid simulations
+predicted narrowest final width, tuned gains (chi = 0.595): 0.0444 rad

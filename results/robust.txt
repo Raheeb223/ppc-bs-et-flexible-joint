@@ -62,3 +62,12 @@ Stiffness -20%             0           0           0           0           0    
 Stiffness +20%             0           0           0           0           0           6           0          20           0
 Faster x1.25               0           0           0           0           0           0           0          20           0
 Faster x1.5                0           0           0           0           0           0           0          20           0
+
+median peak max|e|/rho
+                    ProposedProp., fixed funnel      PID+AW         SMC          BS      NFTSMC      ET-PPC      MF-PPC   No adapt.
+Payload x1.5            0.35        0.35        0.36        2.67        0.58       18.37        0.34       15.70        1.33
+Payload x2              0.43        0.43        0.46       10.15        0.75       22.65        0.44       15.65     1491.86
+Stiffness -20%          0.28        0.28        0.24        0.35        0.31        0.47        0.22       16.35        0.48
+Stiffness +20%          0.25        0.25        0.27        0.35        0.45        0.52        0.27       14.53        0.67
+Faster x1.25            0.25        0.25        0.24        0.33        0.38        0.48        0.24       17.42        0.58
+Faster x1.5             0.29        0.29        0.30        0.36        0.39        0.54        0.26       17.31        0.60

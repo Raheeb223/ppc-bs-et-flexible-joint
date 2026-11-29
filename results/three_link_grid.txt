@@ -1,0 +1,5 @@
+Three-link arm, narrowest funnel: fixed funnel, seeds 5001-5010, prediction 0.0444 rad (tuned gains)
+rho_inf       0.020  0.025  0.030  0.035  0.040  0.045  0.050  0.055  0.060  0.065  0.070  0.075  0.080  0.085  0.090
+left (of 10)     10     10     10     10     10     10     10     10     10      8      7      3      0      1      1
+observed interval (NaN, NaN], gap NaN %; (a) 1, (b) 0
+(a): all trials leave the funnel at every width below rho*; (b): no trial leaves it at 1.4 rho* or wider

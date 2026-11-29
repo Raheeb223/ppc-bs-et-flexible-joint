@@ -1,0 +1,7 @@
+Three-link arm, gain tuning (seeds 3001-3010), final width 0.090 rad
+chi           0.500    0.595    0.707    0.841    1.000    1.189    1.414    1.682    2.000    2.378    2.828
+Proposed          x     44.1    36.1s    31.0s    29.0s    28.3s        x        x        x        x        x   chosen chi = 0.595 (strict)
+PID+AW            x        x        x        x     69.1    50.1s    37.8s    30.2s    26.0s        x        x   chosen chi = 1.000 (strict)
+BS                x        x        x        x    83.1s    61.9s    47.1s    37.1s        x        x        x   chosen chi = 1.682 (saturation condition dropped)
+ET-PPC        63.6s    60.3s    56.3s    52.5s    47.9s    43.4s    38.9s    34.9s    32.0s        x        x   chosen chi = 2.000 (saturation condition dropped)
+entries: mean RMSE_sum [mrad]; x: a trial diverged or left the funnel; s: the actuator saturated

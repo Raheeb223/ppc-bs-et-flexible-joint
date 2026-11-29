@@ -1,0 +1,6 @@
+Three-link arm, narrowest funnel (stage gridx): fixed funnel, seeds 5001-5010, prediction 0.0444 rad (tuned gains)
+EXPLORATORY extension above the grid of the protocol, run after stage grid
+rho_inf       0.095  0.100  0.105  0.110  0.115  0.120  0.125  0.130  0.135  0.140  0.145  0.150
+left (of 10)      0      2      0      0      1      0      0      0      0      0      0      0
+observed interval (0.115, 0.120], gap 159.1 %; (a) 1, (b) 0
+(a): all trials leave the funnel at every width below rho*; (b): no trial leaves it at 1.4 rho* or wider

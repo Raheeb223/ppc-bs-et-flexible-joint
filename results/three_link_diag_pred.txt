@@ -1,0 +1,4 @@
+Three-link gap diagnostic: predictions, written before the grids (29-Nov-2026 23:22:18)
+A: chi = 1.0                       rho* = 0.0638 rad
+B: chi = 0.841                     rho* = 0.0563 rad
+C: chi = 0.595, no torque limit    rho* = 0.0444 rad

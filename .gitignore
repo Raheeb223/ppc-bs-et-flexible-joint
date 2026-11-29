@@ -22,6 +22,15 @@ octave-workspace
 !results/paired_effects.mat
 !results/sensitivity.mat
 !results/fidelity.mat
+!results/fallback_results.mat
+!results/critical_width4.mat
+!results/critical_width4_pred.mat
+!results/tuning2d.mat
+!results/lpv_certificate.mat
+!results/three_link_state.mat
+!results/three_link_mc.mat
+!results/grid_three_link.mat
+!results/gridx_three_link.mat
 
 # Logs and debugging output
 results/*.log

@@ -1,0 +1,6 @@
+Narrowest funnel, four further configurations: predictions, computed before the grid simulations (29-Nov-2026 18:45:26)
+configuration                     rho*   rho*_meas
+Proposed, lag 8 ms              0.0505      0.0504
+Proposed, lag 2 ms              0.0514      0.0511
+Proposed, omega_f = 100         0.0468      0.0467
+Proposed, kappa = 30            0.0708      0.0787

@@ -1,0 +1,7 @@
+Three-link arm, 50 Monte-Carlo trials (seeds 1-50), final width 0.090 rad
+              chi   left     lost    RMSE_sum [mrad]             margin     sat. %   update %   Wilcoxon p
+Proposed    0.595      0        0       43.3 +-   3.4      0.451 +- 0.122      0.001       18.1          NaN
+PID+AW      1.000      0        0       67.3 +-   4.8      0.629 +- 0.055      0.000      100.0     7.56e-10
+BS          1.682      0        0       36.7 +-   2.2      0.308 +- 0.029      4.832      100.0     7.56e-10
+ET-PPC      2.000      0        0       31.9 +-   2.0      0.299 +- 0.034      6.673       76.2     7.56e-10
+(RMSE and margin over the trials that kept stability; Wilcoxon: paired, proposed against the controller)

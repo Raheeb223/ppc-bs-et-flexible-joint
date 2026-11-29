@@ -1,0 +1,9 @@
+Certificate for the gains of the study (multiple Lyapunov functions, one per payload phase), rho_inf = 0.080 rad (29-Nov-2026 22:31:37)
+check grid: q2 17 points in [-0.8, 0.8] rad; payload per phase: nominal x [0.88, 1.00, 1.12]; 16 funnel vertices per point (rho in [rho_inf, rho_0], |xi_i| <= xib)
+payload phases [0 0.8 1.5 1.1] kg, switches at least 3 s apart
+   xib   h(xib)   m(xib)  alpha     max mu        q sqrt(mu c t)   d_cert [N m]
+  0.10    1.041    0.980    NaN        NaN      NaN          NaN            NaN
+  0.20    1.173    0.919    NaN        NaN      NaN          NaN            NaN
+  0.30    1.432    0.814    NaN        NaN      NaN          NaN            NaN
+(d_cert: largest link-side torque input, Euclidean norm, for which |e_i| <= xib*rho_inf is certified after the first payload switch; NaN: no certificate found)
+for comparison: disturbance bound of Assumption 1(ii), d_bar = 3.68 N m

@@ -1,0 +1,21 @@
+Two-factor gain tuning (protocol in tuning2d_protocol.md), 10 tuning trials per setting (seeds 3001-3010), 121 settings
+
+           main rule: chi_p chi_v RMSE no sat. rule: chi_p chi_v RMSE one-factor (diag.) RMSE
+Proposed      1.000  1.000     21.12     1.189  1.189     18.54            18.54
+PID+AW        1.682  1.189     19.10     2.378  1.682     14.21            16.30
+SMC           1.414  1.189     22.18*    1.414  1.189     22.18            22.24
+BS            1.414  1.414     27.96     2.000  1.682     20.18            22.12
+NFTSMC        2.000  0.841     20.62*    2.000  0.841     20.62            28.40
+ET-PPC        2.828  2.000     17.06*    2.828  2.000     17.06            19.11
+(* : no setting avoided saturation, saturation condition dropped; RMSE in mrad on the tuning trials)
+
+Monte-Carlo, 50 trials (seeds 1-50), gains of the main rule
+             left   lost  RMSE [mrad]     margin     sat. %     Wilcoxon p     1-D RMSE
+Proposed        0      0         20.7      0.260      0.000            NaN         20.7
+PID+AW          0      0         18.4      0.257      0.000       7.56e-10         18.8
+SMC             0      0         21.6      0.311      6.723       3.54e-07         21.5
+BS              0      0         27.0      0.377      0.000       7.56e-10         27.0
+NFTSMC          0      0         19.8      0.294      4.533       5.95e-08         25.9
+ET-PPC          0      0         16.4      0.222      0.739       7.56e-10         18.4
+ranking (two-factor): ET-PPC < PID+AW < NFTSMC < Proposed < SMC < BS
+ranking (one-factor, main study): ET-PPC < PID+AW < Proposed < SMC < NFTSMC < BS

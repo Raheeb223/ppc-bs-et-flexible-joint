@@ -1,0 +1,20 @@
+vertices 240; max real eig: worst -6.0680 (mp 0.0 q2 -0.8 H 11 m 11), best -6.8695
+cond numbers of A: 8.07e+05 .. 1.54e+06
+alpha 0.00: Lyapunov P of mean vertex, max eig(A'P+PA+aP) over vertices = 5.34e+05 (negative at 0 of 240)
+alpha 0.25: Lyapunov P of mean vertex, max eig(A'P+PA+aP) over vertices = 5.4e+05 (negative at 0 of 240)
+alpha 1.00: Lyapunov P of mean vertex, max eig(A'P+PA+aP) over vertices = 5.58e+05 (negative at 0 of 240)
+phase CQLF mp 0.8, 20 vertices (rho_0 vertex 0): tmin = -0.91
+phase CQLF mp 0.8, 80 vertices (rho_0 vertex 1): tmin = -1.7
+phase CQLF mp 1.5, 0 vertices (rho_0 vertex 0): tmin = -2.56e+08
+phase CQLF mp 1.5, 0 vertices (rho_0 vertex 1): tmin = -2.56e+08
+plain CQLF mp 0.0 q2 -0.8 H 11 m 11 vs mp 0.0 q2 -0.8 H 11 m 12: tmin = -0.197 (feasible if < 0)
+plain CQLF mp 0.0 q2 -0.8 H 11 m 11 vs mp 0.0 q2 -0.8 H 12 m 11: tmin = -3.58 (feasible if < 0)
+plain CQLF mp 0.0 q2 -0.8 H 11 m 11 vs mp 0.0 q2 -0.4 H 11 m 11: tmin = -0.109 (feasible if < 0)
+plain CQLF mp 0.0 q2 -0.8 H 11 m 11 vs mp 0.8 q2 -0.8 H 11 m 11: tmin = -0.713 (feasible if < 0)
+plain CQLF mp 0.0 q2 -0.8 H 11 m 11 vs mp 1.7 q2 -0.8 H 11 m 11: tmin = 0.999 (feasible if < 0)
+LMI 1 vertex: true, 0.3 s
+lyap of vertex 1, cond(P) = 1.09e+07
+LMI 6 vertices of one stiffness: false, 1.0 s
+LMI 6 vertices of one stiffness: false, 1.4 s
+LMI 6 vertices, balancing 0: false, 1.9 s
+LMI 6 vertices, balancing 1: false, 1.9 s

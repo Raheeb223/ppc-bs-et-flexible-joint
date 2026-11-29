@@ -1,0 +1,3 @@
+n = 2 against the two-link model: max abs difference 7.11e-15 (M, C, G, payload regressor, 200 random points)
+n = 3: max |(M' - 2C) + (M' - 2C)'| = 5.64e-10; max |G - dU/dq| = 1.91e-09 (finite differences, 200 points)
+two-link prediction with this code: 0.0509 rad (FJ_PPC_ETC_v2.m: 0.0509)

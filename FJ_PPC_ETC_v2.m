@@ -80,6 +80,21 @@ end
 if strcmp(getenv('CRITW3'),'1')        % critical width with the measurement model (velocity filter, ZOH)
     critical_width3(S, RESDIR); return
 end
+if strcmp(getenv('CERTDIAG'),'1')      % diagnostics of the LPV certificate
+    cert_diag(S); return
+end
+if strcmp(getenv('TUNE2D'),'1')        % two-factor gain tuning (protocol: results/tuning2d_protocol.md)
+    tune2d(S, names, RESDIR); return
+end
+if strcmp(getenv('CERT'),'1')          % LPV certificate for the gains of the study (common quadratic Lyapunov function)
+    lpv_certificate(S, RESDIR); return
+end
+if strcmp(getenv('FALLBACK'),'1')      % switch to PID+AW when the widening reaches its bound (protocol: results/fallback_protocol.md)
+    fallback_test(S, RESDIR); return
+end
+if ~isempty(getenv('CRITW4'))          % four further configurations: CRITW4=pred, then CRITW4=grid (protocol: results/critical_width4_protocol.md)
+    critical_width4(S, RESDIR, getenv('CRITW4')); return
+end
 if ~isempty(getenv('CRITW2'))          % refined critical width: CRITW2=pred, then CRITW2=grid
     critical_width2(S, RESDIR, getenv('CRITW2')); return
 end
@@ -464,18 +479,19 @@ function robustness_test(S, RESDIR)
     runs = sweep_runs();
     NT = 20; nc = size(conds,1); nr = size(runs,1);
     Z = zeros(nc, nr);
-    RB = struct('LEFT',Z,'DIV',Z,'RMSE',Z,'SAT',Z,'TRIG',Z,'ETAMAX',Z,'LEFTW',Z);
+    RB = struct('LEFT',Z,'DIV',Z,'RMSE',Z,'SAT',Z,'TRIG',Z,'ETAMAX',Z,'LEFTW',Z,'PEAK',Z);
     for ic = 1:nc
         Sc = S; Sc.(conds{ic,2}) = conds{ic,3}; Sc = set_reference(Sc);
-        Q = zeros(NT, nr, 7);
+        Q = zeros(NT, nr, 8);
         parfor tr = 1:NT
-            TR = make_trial(Sc, 4000+tr); row = zeros(nr, 7);
+            TR = make_trial(Sc, 4000+tr); row = zeros(nr, 8);
             for r = 1:nr
                 L = sim_ctrl(runs{r,1}, Sc, TR, runs{r,2});
                 dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
                 lf = dv || any(any(abs(L.e) >= Sc.RHO1));
                 lw = dv || any(any(abs(L.e) >= Sc.RHO1 + L.chi));
-                row(r,:) = [lf, dv, rmse_sum(L), 100*mean(L.sat), 100*mean(L.trig), max(L.chi(:)), lw];
+                pk = max(max(abs(L.e)./Sc.RHO1)); if ~isfinite(pk), pk = Inf; end
+                row(r,:) = [lf, dv, rmse_sum(L), 100*mean(L.sat), 100*mean(L.trig), max(L.chi(:)), lw, pk];
             end
             Q(tr,:,:) = row;
         end
@@ -485,7 +501,7 @@ function robustness_test(S, RESDIR)
             RB.RMSE(ic,r) = mean(m(ok,3)); if ~any(ok), RB.RMSE(ic,r) = NaN; end
             RB.SAT(ic,r) = mean(m(:,4)); RB.TRIG(ic,r) = mean(m(:,5));
             if any(ok), RB.ETAMAX(ic,r) = max(m(ok,6)); else, RB.ETAMAX(ic,r) = NaN; end
-            RB.LEFTW(ic,r) = sum(m(:,7));
+            RB.LEFTW(ic,r) = sum(m(:,7)); RB.PEAK(ic,r) = median(m(:,8));
         end
         fprintf('  robustness: %s done\n', conds{ic,1});
     end
@@ -494,7 +510,7 @@ function robustness_test(S, RESDIR)
     o2(fid, 'Robustness test (protocol in robustness_protocol.md), %d trials per condition, seeds 4001-%d\n', NT, 4000+NT);
     f = {'LEFT','left the funnel (trials)','%7d'; 'DIV','diverged (trials)','%7d'; 'RMSE','RMSE sum, kept trials [mrad]','%7.1f'; ...
          'SAT','saturated samples [%]','%7.2f'; 'TRIG','update rate [%]','%7.1f'; 'ETAMAX','max widening [mrad]','%7.1f'; ...
-         'LEFTW','left the widened funnel (trials)','%7d'};
+         'LEFTW','left the widened funnel (trials)','%7d'; 'PEAK','median peak max|e|/rho','%7.2f'};
     for k = 1:size(f,1)
         o2(fid, '\n%s\n%-16s', f{k,2}, ''); o2(fid, '%12s', runs{:,3}); o2(fid, '\n');
         X = RB.(f{k,1}); if any(strcmp(f{k,1},{'RMSE','ETAMAX'})), X = 1e3*X; end
@@ -1063,6 +1079,414 @@ function critical_width3(S, RESDIR)
     fclose(fid);
 end
 
+function cert_diag(S)
+    hfun = @(x) (1 + 2*x.*atanh(x))./(1 - x.^2).^2; mfun = @(x) 1 - 2*x.*atanh(x);
+    rinf = S.rhoi(1); r0 = S.rho0(1); q2g = linspace(-0.8, 0.8, 5); mpg = [0 0.8 1.7];
+    xb = 0.1; Hs = [(rinf/r0)^2, hfun(xb)]; Ms = [mfun(xb), 1];
+    AV = {}; BV = {}; lab = {};
+    for mp = mpg, for q2 = q2g
+        M = robot_dynamics([0; q2], [0;0], S.P.m1, S.P.m2+mp, S.P);
+        for a1 = 1:2, for b1 = 1:2, for a2 = 1:2, for b2 = 1:2
+            A = lin_A_gf(S, 1, mp, rinf, [0; q2], [Hs(a1) Ms(b1); Hs(a2) Ms(b2)]);
+            B = zeros(size(A,1), 2); B(3:4,:) = inv(M); AV{end+1} = A; BV{end+1} = B; %#ok<AGROW>
+            lab{end+1} = sprintf('mp %.1f q2 %+.1f H %d%d m %d%d', mp, q2, a1, a2, b1, b2); %#ok<AGROW>
+        end, end, end, end
+    end, end
+    ev = cellfun(@(A) max(real(eig(A))), AV);
+    fprintf('vertices %d; max real eig: worst %.4f (%s), best %.4f\n', numel(AV), max(ev), lab{find(ev==max(ev),1)}, min(ev));
+    fprintf('cond numbers of A: %.3g .. %.3g\n', min(cellfun(@cond, AV)), max(cellfun(@cond, AV)));
+    % candidate: Lyapunov P of the mean vertex, checked at every vertex
+    Am = zeros(size(AV{1})); for v = 1:numel(AV), Am = Am + AV{v}/numel(AV); end
+    [T, ~] = balance(Am); Tm = diag(diag(T));
+    for al = [0 0.25 1]
+        P = lyap((Am + al/2*eye(size(Am))).', eye(size(Am))); P = (P+P.')/2;
+        nn = cellfun(@(A) max(eig(A.'*P + P*A + al*P)), AV);
+        fprintf('alpha %.2f: Lyapunov P of mean vertex, max eig(A''P+PA+aP) over vertices = %.3g (negative at %d of %d)\n', al, max(nn), sum(nn<0), numel(nn));
+    end
+    % one payload phase: all q2 and funnel vertices; with and without the rho_0 vertex
+    for mpx = [0.8 1.5]
+        for withlo = [0 1]
+            ii = find(contains(lab, sprintf('mp %.1f', mpx)));
+            if ~withlo, ii = ii(contains(lab(ii), 'H 22')); end
+            nx = size(AV{1},1); setlmis([]); Pv = lmivar(1, [nx 1]);
+            for v = ii, kk = newlmi; lmiterm([kk 1 1 Pv], 1, AV{v}, 's'); lmiterm([kk 1 1 0], 1e-6); end
+            kk = newlmi; lmiterm([-kk 1 1 Pv], 1, 1); lmiterm([kk 1 1 0], 1);
+            lm = getlmis; [tmin, ~] = feasp(lm, [0 300 1e9 0 1]);
+            fprintf('phase CQLF mp %.1f, %d vertices (rho_0 vertex %d): tmin = %.3g\n', mpx, numel(ii), withlo, tmin);
+        end
+    end
+    % plain common Lyapunov function A'P + PA < -eps I, P > I, for pairs of nearby vertices
+    pairs = {[1 2], [1 3], [1 17], [1 81], [1 161]};    % m(xi) of joint 2; m of joint 1; q2 step; payload step; payload 1.7
+    for k = 1:numel(pairs)
+        ii = pairs{k}; nx = size(AV{1},1);
+        setlmis([]); Pv = lmivar(1, [nx 1]);
+        for v = ii, kk = newlmi; lmiterm([kk 1 1 Pv], 1, AV{v}, 's'); lmiterm([kk 1 1 0], 1e-6); end
+        kk = newlmi; lmiterm([-kk 1 1 Pv], 1, 1); lmiterm([kk 1 1 0], 1);
+        lm = getlmis; [tmin, ~] = feasp(lm, [0 300 1e9 0 1]);
+        fprintf('plain CQLF %s vs %s: tmin = %.3g (feasible if < 0)\n', lab{ii(1)}, lab{ii(2)}, tmin);
+    end
+    % single vertex, and the rho_inf vertices only
+    tic; P = cert_lmi(AV(1), BV(1), 0.25); fprintf('LMI 1 vertex: %s, %.1f s\n', mat2str(~isempty(P)), toc);
+    P1 = lyap(AV{1}.', eye(size(Am))); fprintf('lyap of vertex 1, cond(P) = %.3g\n', cond(P1));
+    hi = find(contains(lab, 'H 22')); lo = find(contains(lab, 'H 11'));
+    for set_ = {hi, lo}
+        ii = set_{1}; ii = ii(round(linspace(1, numel(ii), 6)));
+        tic; P = cert_lmi(AV(ii), BV(ii), 0.25); fprintf('LMI 6 vertices of one stiffness: %s, %.1f s\n', mat2str(~isempty(P)), toc);
+    end
+    % LMI on 6 vertices with and without balancing
+    idx = round(linspace(1, numel(AV), 6));
+    for sc = 0:1
+        if sc, Ts = Tm; else, Ts = eye(size(Am)); end
+        AVs = cellfun(@(A) Ts\A*Ts, AV(idx), 'UniformOutput', false); BVs = cellfun(@(B) Ts\B, BV(idx), 'UniformOutput', false);
+        tic; P = cert_lmi(AVs, BVs, 0.25); fprintf('LMI 6 vertices, balancing %d: %s, %.1f s\n', sc, mat2str(~isempty(P)), toc);
+    end
+end
+
+function S = scale2(S, c, kp_, kv_)
+    % two-factor scaling of the base gains (tuning2d_protocol.md); with
+    % kp_ = kv_ = k it equals scale_gains(S, c, k)
+    switch c
+        case 1, S.k1 = kp_*S.k1; S.lam = kp_^2*S.lam; S.kap2 = kv_*S.kap2;
+        case 2, S.Kp = kp_^2*S.Kp; S.Ki = kp_^3*S.Ki; S.Kd = kv_*S.Kd;
+        case 3, S.c_smc = kp_*S.c_smc; S.Ks_smc = kv_^2*S.Ks_smc; S.phi_smc = kv_*S.phi_smc;
+        case 4, S.k1_bs = kp_*S.k1_bs; S.k2_bs = kv_*S.k2_bs;
+        case 5, S.c1_ft = kp_^S.alpha_ft*S.c1_ft; S.phi_ft = kp_^S.alpha_ft*S.phi_ft; S.Kr_ft = kv_^2*S.Kr_ft;
+        case 6, S.K1p = kp_*S.K1p; S.K2p = kv_*S.K2p; S.kd_p = kv_*S.kd_p;
+    end
+    S.kappa(c) = 1;
+end
+
+function tune2d(S, names, RESDIR)
+    % Two-factor gain tuning (protocol: results/tuning2d_protocol.md)
+    kg = 2.^(-1:0.25:1.5); nk = numel(kg); NT = 10; CT = 1:6; nc = numel(CT);
+    [cc, ip, iv, tt] = ndgrid(1:nc, 1:nk, 1:nk, 1:NT); cc = cc(:); ip = ip(:); iv = iv(:); tt = tt(:);
+    Q = zeros(numel(cc), 4);
+    parfor q = 1:numel(cc)
+        c = CT(cc(q)); Sq = scale2(S, c, kg(ip(q)), kg(iv(q)));
+        L = sim_ctrl(c, Sq, make_trial(Sq, 3000+tt(q)), struct());
+        dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+        Q(q,:) = [rmse_sum(L), 100*mean(L.sat), any(any(abs(L.e) >= Sq.RHO1)), dv];
+    end
+    RM = zeros(nc,nk,nk); SM = RM; NV = RM; ND = RM;
+    for i = 1:nc, for a = 1:nk, for b = 1:nk
+        m = Q(cc==i & ip==a & iv==b, :);
+        RM(i,a,b) = mean(m(:,1)); SM(i,a,b) = max(m(:,2)); NV(i,a,b) = sum(m(:,3)); ND(i,a,b) = sum(m(:,4));
+    end, end, end
+    SEL = zeros(nc,2,2); dropped = false(nc,1); RMIN = zeros(nc,2);
+    for i = 1:nc
+        ok0 = squeeze(NV(i,:,:)==0 & ND(i,:,:)==0); sm = squeeze(SM(i,:,:)); r = squeeze(RM(i,:,:));
+        for rule = 1:2
+            ok = ok0;
+            if rule == 1
+                if any(ok(:) & sm(:)==0), ok = ok & sm==0; else, dropped(i) = true; end
+            end
+            rr = r; rr(~ok) = Inf; [RMIN(i,rule), k] = min(rr(:)); [a, b] = ind2sub([nk nk], k);
+            SEL(i,:,rule) = [kg(a) kg(b)];
+        end
+    end
+    % Monte-Carlo evaluation with the gains of the main rule
+    MC = 50; QM = zeros(MC, nc, 5);
+    parfor tr = 1:MC
+        TR = make_trial(S, tr); row = zeros(nc, 5);
+        for i = 1:nc
+            c = CT(i); Sq = scale2(S, c, SEL(i,1,1), SEL(i,2,1));
+            L = sim_ctrl(c, Sq, TR, struct());
+            dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+            lf = dv || any(any(abs(L.e) >= Sq.RHO1));
+            row(i,:) = [lf, dv, rmse_sum(L), max(max(abs(L.e)./Sq.RHO1)), 100*mean(L.sat)];
+        end
+        QM(tr,:,:) = row;
+    end
+    save(fullfile(RESDIR,'tuning2d.mat'), 'kg','RM','SM','NV','ND','SEL','dropped','RMIN','QM','CT','NT');
+    A1 = load(fullfile(RESDIR,'mc_results.mat'), 'A'); r1 = mean(A1.A.RMSE1 + A1.A.RMSE2, 1);
+    fid = fopen(fullfile(RESDIR,'tuning2d.txt'),'w');
+    o2(fid, 'Two-factor gain tuning (protocol in tuning2d_protocol.md), %d tuning trials per setting (seeds 3001-%d), 121 settings\n', NT, 3000+NT);
+    o2(fid, '\n%-10s %26s %26s %22s\n', '', 'main rule: chi_p chi_v RMSE', 'no sat. rule: chi_p chi_v RMSE', 'one-factor (diag.) RMSE');
+    for i = 1:nc
+        c = CT(i); dg = arrayfun(@(a) RM(i,a,a), 1:nk); okd = arrayfun(@(a) NV(i,a,a)==0 && ND(i,a,a)==0, 1:nk);
+        o2(fid, '%-10s %8.3f %6.3f %9.2f%s %8.3f %6.3f %9.2f %16s\n', names{c}, SEL(i,1,1), SEL(i,2,1), 1e3*RMIN(i,1), ...
+            char('*'*dropped(i) + ' '*~dropped(i)), SEL(i,1,2), SEL(i,2,2), 1e3*RMIN(i,2), sprintf('%.2f', 1e3*min(dg(okd))));
+    end
+    o2(fid, '(* : no setting avoided saturation, saturation condition dropped; RMSE in mrad on the tuning trials)\n');
+    o2(fid, '\nMonte-Carlo, %d trials (seeds 1-%d), gains of the main rule\n%-10s %6s %6s %12s %10s %10s %14s %12s\n', MC, MC, ...
+        '', 'left', 'lost', 'RMSE [mrad]', 'margin', 'sat. %', 'Wilcoxon p', '1-D RMSE');
+    a = squeeze(QM(:,1,:));
+    for i = 1:nc
+        m = squeeze(QM(:,i,:)); ok = m(:,2) == 0; p = NaN;
+        if i > 1, okp = ok & a(:,2) == 0; if nnz(okp) > 5, p = signrank(a(okp,3), m(okp,3)); end, end
+        o2(fid, '%-10s %6d %6d %12.1f %10.3f %10.3f %14.3g %12.1f\n', names{CT(i)}, sum(m(:,1)), sum(m(:,2)), ...
+            1e3*mean(m(ok,3)), median(m(ok,4)), mean(m(:,5)), p, 1e3*r1(CT(i)));
+    end
+    rr = arrayfun(@(i) mean(QM(QM(:,i,2)==0, i, 3)), 1:nc); [~, o] = sort(rr);
+    o2(fid, 'ranking (two-factor): %s\n', strjoin(names(CT(o)), ' < '));
+    [~, o1] = sort(r1(CT)); o2(fid, 'ranking (one-factor, main study): %s\n', strjoin(names(CT(o1)), ' < '));
+    fclose(fid);
+end
+
+function lpv_certificate(S, RESDIR)
+    % Computable sufficient condition for the gains of the study, in the model
+    % of Proposition 1 (linearization about the reference, continuous
+    % transmission, no noise, no saturation), extended by
+    %  - the nonlinearity of the funnel: incremental stiffness lam*h(xi)/rho^2
+    %    and position gain k1*m(xi) for |xi_i| <= xib, any rho in [rho_inf, rho_0],
+    %  - any configuration q2 in [-0.8, 0.8] rad, varying arbitrarily in time,
+    %  - the payload schedule of the study, with +-12 % uncertainty per phase.
+    % One Lyapunov function V_j = x'P_j x per payload phase j, with
+    % A'P_j + P_j A + al P_j + (1/al) P_j B B' P_j <= 0 at all points of the
+    % phase, gives dV_j/dt <= -al (V_j - ||w||^2) for a link-side torque input w.
+    % At a switch, V_j <= mu V_i with mu = max eig(P_i^-1 P_j). With switches at
+    % least T apart and q = mu exp(-al T) < 1, V <= mu c* ||w||^2 after the first
+    % switch, c* = (1 - exp(-al T))/(1 - q), so |e_i| <= sqrt(mu c* t) ||w||,
+    % t = max_j,i c_i' P_j^-1 c_i. P_j is computed by LMI on a subset of the
+    % points and checked exactly on the full grid (cutting planes).
+    hfun = @(x) (1 + 2*x.*atanh(x))./(1 - x.^2).^2; mfun = @(x) 1 - 2*x.*atanh(x);
+    rinf = S.rhoi(1); r0 = S.rho0(1); Tdw = 3;
+    q2g = linspace(-0.8, 0.8, 17); nomp = [0 0.8 1.5 1.1];
+    xis = [0.1 0.2 0.3]; als = [0.05 0.1 0.2 0.5 1];
+    plain = strcmp(getenv('CERT_PLAIN'),'1'); if plain, thr = 1e-12; else, thr = 1 - 1e-6; end
+    if ~isempty(getenv('CERT_XI')), xis = str2num(getenv('CERT_XI')); end %#ok<ST2NM>
+    fid = fopen(fullfile(RESDIR,'lpv_certificate.txt'),'w');
+    o2(fid, 'Certificate for the gains of the study (multiple Lyapunov functions, one per payload phase), rho_inf = %.3f rad (%s)\n', rinf, datestr(now));
+    o2(fid, 'check grid: q2 %d points in [-0.8, 0.8] rad; payload per phase: nominal x [0.88, 1.00, 1.12]; 16 funnel vertices per point (rho in [rho_inf, rho_0], |xi_i| <= xib)\n', numel(q2g));
+    o2(fid, 'payload phases %s kg, switches at least %.0f s apart\n', mat2str(nomp), Tdw);
+    o2(fid, '%6s %8s %8s %6s %10s %8s %12s %14s\n', 'xib', 'h(xib)', 'm(xib)', 'alpha', 'max mu', 'q', 'sqrt(mu c t)', 'd_cert [N m]');
+    R = NaN(numel(xis), 5); PS = cell(numel(xis), 1);
+    for ix = 1:numel(xis)
+        xb = xis(ix); Hs = [(rinf/r0)^2, hfun(xb)]; Ms = [mfun(xb), 1];
+        best = NaN(1,5); Pbest = {};
+        for al = als
+            Pj = cell(1,4); ok = true;
+            for j = 1:4
+                mps = unique(nomp(j)*[0.88 1 1.12]);
+                [AV, BV, key] = cert_points(S, rinf, q2g, mps, Hs, Ms);
+                sel = ismember(key(:,1), [1 numel(mps)]) & ismember(key(:,2), [1 ceil(numel(q2g)/2) numel(q2g)]);
+                idx = find(sel); P = [];
+                for it = 1:6
+                    P = cert_lmi(AV(idx), BV(idx), al);
+                    if isempty(P), break; end
+                    sv = cert_check(P, AV, BV, al);
+                    if all(sv >= thr), break; end
+                    [~, o] = sort(sv); add = setdiff(o(1:min(8, numel(o))), idx);
+                    if isempty(add) || it == 6, if ~(min(sv) > 0), P = []; end, break; end
+                    idx = [idx(:); add(:)];
+                end
+                if isempty(P), fprintf('  xib %.2f alpha %.2f phase %d: no P (LMI infeasible or check failed after %d LMI points)\n', xb, al, j, numel(idx)); ok = false; break; end
+                fprintf('  xib %.2f alpha %.2f phase %d: P found, %d LMI points, min s %.3g\n', xb, al, j, numel(idx), min(sv));
+                if plain, Pj{j} = min(sv)*P; else, Pj{j} = min(1, min(sv))*P; end   % scaled so that the LMI holds at every point
+            end
+            if ~ok, continue; end
+            mu = 1;
+            for j = 1:3, mu = max(mu, max(real(eig(Pj{j} \ Pj{j+1})))); end
+            q = mu*exp(-al*Tdw); fprintf('  xib %.2f alpha %.2f: mu %.3g, q %.3g\n', xb, al, mu, q); if q >= 1, continue; end
+            cs = (1 - exp(-al*Tdw))/(1 - q);
+            t = 0; nx = size(Pj{1},1);
+            for j = 1:4, for i = 1:2, c = zeros(nx,1); c(i) = 1; t = max(t, c.'*(Pj{j}\c)); end, end
+            g = sqrt(mu*cs*t); d = xb*rinf/g;
+            if isnan(best(5)) || d > best(5), best = [al mu q g d]; Pbest = Pj; end
+        end
+        R(ix,:) = best; PS{ix} = Pbest;
+        o2(fid, '%6.2f %8.3f %8.3f %6.2f %10.3g %8.3g %12.3g %14.3g\n', xb, Hs(2), Ms(1), best);
+    end
+    o2(fid, '(d_cert: largest link-side torque input, Euclidean norm, for which |e_i| <= xib*rho_inf is certified after the first payload switch; NaN: no certificate found)\n');
+    o2(fid, 'for comparison: disturbance bound of Assumption 1(ii), d_bar = 3.68 N m\n');
+    fclose(fid);
+    save(fullfile(RESDIR,'lpv_certificate.mat'), 'R', 'PS', 'xis', 'als', 'q2g', 'nomp', 'Tdw');
+end
+
+function [AV, BV, key] = cert_points(S, rinf, q2g, mps, Hs, Ms)
+    AV = {}; BV = {}; key = [];
+    for im = 1:numel(mps)
+        for iq = 1:numel(q2g)
+            mp = mps(im); q2 = q2g(iq);
+            M = robot_dynamics([0; q2], [0;0], S.P.m1, S.P.m2+mp, S.P);
+            for a1 = 1:2, for b1 = 1:2, for a2 = 1:2, for b2 = 1:2
+                A = lin_A_gf(S, 1, mp, rinf, [0; q2], [Hs(a1) Ms(b1); Hs(a2) Ms(b2)]);
+                B = zeros(size(A,1), 2); B(3:4,:) = inv(M);
+                AV{end+1} = A; BV{end+1} = B; key(end+1,:) = [im iq]; %#ok<AGROW>
+            end, end, end, end
+        end
+    end
+end
+
+function P = cert_lmi(AV, BV, al)
+    if strcmp(getenv('CERT_PLAIN'),'1'), P = cert_lmi_plain(AV, al); return; end
+    % min t s.t. [A'P+PA+al P, PB; B'P, -al I] < 0 at the given points, [P c_i; c_i' t] > 0
+    nx = size(AV{1},1); nw = size(BV{1},2);
+    setlmis([]); Pv = lmivar(1, [nx 1]); T = lmivar(1, [1 1]);
+    for v = 1:numel(AV)
+        k = newlmi;
+        lmiterm([k 1 1 Pv], 1, AV{v}, 's'); lmiterm([k 1 1 Pv], al, 1);
+        lmiterm([k 1 2 Pv], 1, BV{v}); lmiterm([k 2 2 0], -al*eye(nw));
+    end
+    for i = 1:2
+        c = zeros(nx,1); c(i) = 1; k = newlmi;
+        lmiterm([-k 1 1 Pv], 1, 1); lmiterm([-k 1 2 0], c); lmiterm([-k 2 2 T], 1, 1);
+    end
+    lm = getlmis; nd = decnbr(lm); cv = zeros(nd,1);
+    for j = 1:nd, [~, Tj] = defcx(lm, j, Pv, T); cv(j) = Tj; end
+    try
+        [copt, xopt] = mincx(lm, cv, [1e-4 300 0 0 1]);
+    catch
+        copt = []; xopt = [];
+    end
+    if isempty(copt), P = []; else, P = dec2mat(lm, xopt, Pv); P = (P+P.')/2; end
+end
+
+function P = cert_lmi_plain(AV, al)
+    % decay-rate condition only: A'P + PA + al P < 0 at the given points, P > I;
+    % the input bound for this P is then computed exactly by cert_check
+    nx = size(AV{1},1); setlmis([]); Pv = lmivar(1, [nx 1]);
+    for v = 1:numel(AV)
+        k = newlmi; lmiterm([k 1 1 Pv], 1, AV{v}, 's'); lmiterm([k 1 1 Pv], al, 1);
+    end
+    k = newlmi; lmiterm([-k 1 1 Pv], 1, 1); lmiterm([k 1 1 0], 1);
+    lm = getlmis; [tmin, xf] = feasp(lm, [0 300 1e9 0 1]);
+    if tmin < 0, P = dec2mat(lm, xf, Pv); P = (P+P.')/2; else, P = []; end
+end
+
+function [sv, worst] = cert_check(P, AV, BV, al)
+    % exact check at every point: largest s with A'P+PA+al P + (s/al) P B B' P <= 0
+    % (s >= 1: the LMI holds there; 0 < s < 1: it holds for the scaled P/... with
+    % a smaller ellipsoid bound; s <= 0: the point is not covered)
+    sv = zeros(numel(AV),1);
+    for v = 1:numel(AV)
+        N = AV{v}.'*P + P*AV{v} + al*P; N = (N+N.')/2;
+        if max(eig(N)) >= 0, sv(v) = -1; continue; end
+        Lc = chol(-N, 'lower'); G = Lc \ (P*BV{v}); sv(v) = al/max(eig(G*G.'));
+    end
+    [~, worst] = min(sv);
+end
+
+function fallback_test(S, RESDIR)
+    % Switch to PID+AW when the widening reaches its bound (protocol:
+    % results/fallback_protocol.md): the 12 conditions and seeds of the
+    % disturbance stress test, and a nominal check on the Monte-Carlo seeds.
+    amps = [2.5 5 10 15 20 30]; durs = [0.05 1.0]; dnames = {'Pulse','Step'};
+    conds = cell(0,3);
+    for d = 1:2, for a = amps, conds(end+1,:) = {sprintf('%s %4.1f Nm', dnames{d}, a), a, durs(d)}; end, end %#ok<AGROW>
+    runs = {1, 'Proposed'; 9, 'Prop. + fallback'; 2, 'PID+AW'};
+    NT = 20; nc = size(conds,1); nr = size(runs,1);
+    QA = zeros(nc, NT, nr, 6);     % left, lost stability, peak, RMSE, switched, switch time after onset
+    for ic = 1:nc
+        Sc = S; Sc.dp_amp = conds{ic,2}; Sc.dp_dur = conds{ic,3};
+        Q = zeros(NT, nr, 6);
+        parfor tr = 1:NT
+            TR = make_trial(Sc, 6000+tr); row = zeros(nr, 6);
+            for r = 1:nr
+                L = sim_ctrl(runs{r,1}, Sc, TR, struct());
+                dv = ~all(isfinite(L.e(:))) || max(abs(L.e(:))) > 1;
+                lf = dv || any(any(abs(L.e) >= Sc.RHO1));
+                pk = max(max(abs(L.e)./Sc.RHO1)); if ~isfinite(pk), pk = Inf; end
+                sw = L.fb_k > 0; dl = NaN; if sw, dl = Sc.t(L.fb_k) - TR.dp_t0; end
+                row(r,:) = [lf, dv, pk, rmse_sum(L), sw, dl];
+            end
+            Q(tr,:,:) = row;
+        end
+        QA(ic,:,:,:) = Q;
+        fprintf('  fallback: %s done\n', conds{ic,1});
+    end
+    MCn = 50; D = zeros(MCn,3);
+    parfor tr = 1:MCn
+        TR = make_trial(S, tr);
+        L1 = sim_ctrl(1, S, TR, struct()); L9 = sim_ctrl(9, S, TR, struct());
+        D(tr,:) = [L9.fb_k > 0, abs(rmse_sum(L9) - rmse_sum(L1)), max(abs(L9.e(:) - L1.e(:)))];
+    end
+    save(fullfile(RESDIR,'fallback_results.mat'), 'QA', 'conds', 'runs', 'NT', 'D');
+    fid = fopen(fullfile(RESDIR,'fallback.txt'),'w');
+    o2(fid, 'Switch to PID+AW when the widening reaches its bound (protocol in fallback_protocol.md), %d trials per condition, seeds 6001-%d\n', NT, 6000+NT);
+    lbl = {'left the funnel (trials)', 'lost stability (trials)', 'median peak max|e|/rho', 'RMSE sum, kept trials [mrad]'};
+    for k = 1:4
+        o2(fid, '\n%s\n%-16s', lbl{k}, ''); o2(fid, '%18s', runs{:,2}); o2(fid, '\n');
+        for ic = 1:nc
+            o2(fid, '%-16s', conds{ic,1});
+            for r = 1:nr
+                m = squeeze(QA(ic,:,r,:));
+                switch k
+                    case {1,2}, o2(fid, '%18d', sum(m(:,k)));
+                    case 3, o2(fid, '%18.2f', median(m(:,3)));
+                    case 4, ok = m(:,2) == 0; v = NaN; if any(ok), v = 1e3*mean(m(ok,4)); end, o2(fid, '%18.1f', v);
+                end
+            end
+            o2(fid, '\n');
+        end
+    end
+    o2(fid, '\nSwitched controller: trials that switched, median switching time after the onset of the disturbance [s]\n');
+    for ic = 1:nc
+        m = squeeze(QA(ic,:,2,:)); sw = m(:,5) > 0; v = NaN; if any(sw), v = median(m(sw,6)); end
+        o2(fid, '%-16s %6d %10.3f\n', conds{ic,1}, sum(sw), v);
+    end
+    pairs = [2 3; 2 1]; plbl = {'fallback vs PID+AW', 'fallback vs Proposed'};
+    for kk = 1:2
+        o2(fid, '\nExact McNemar test (two-sided), %s; b/c p: b = trials only the switched controller failed, c = trials only the other failed\n%-16s%24s%24s\n', ...
+            lbl{kk}, '', plbl{:});
+        for ic = 1:nc
+            o2(fid, '%-16s', conds{ic,1});
+            for pp = 1:2
+                a1 = QA(ic,:,pairs(pp,1),kk) > 0; ar = QA(ic,:,pairs(pp,2),kk) > 0;
+                b = sum(a1 & ~ar); c = sum(~a1 & ar);
+                if b + c == 0, p = 1; else, p = min(1, 2*binocdf(min(b,c), b+c, 0.5)); end
+                o2(fid, '%24s', sprintf('%d/%d p=%.3g', b, c, p));
+            end
+            o2(fid, '\n');
+        end
+    end
+    o2(fid, '\nNominal check, %d Monte-Carlo trials (seeds 1-%d): switches %d, max |RMSE difference| %.3g mrad, max |e difference| %.3g rad\n', ...
+        MCn, MCn, sum(D(:,1)), 1e3*max(D(:,2)), max(D(:,3)));
+    fclose(fid);
+end
+
+function critical_width4(S, RESDIR, stage)
+    % Narrowest funnel, four further configurations (protocol:
+    % results/critical_width4_protocol.md). stage 'pred': predictions only,
+    % written before any simulation; stage 'grid': fixed-funnel simulations.
+    cfgs = {'Proposed, lag 8 ms', 1, struct('tau_lp',0.008); 'Proposed, lag 2 ms', 1, struct('tau_lp',0.002); ...
+            'Proposed, \omega_f = 100', 1, struct('wf',100); 'Proposed, \kappa = 30', 1, struct('kap2',30)};
+    nc = size(cfgs,1); NT = 10; rg = 0.020:0.005:0.150;
+    if strcmp(stage,'pred')
+        P1 = zeros(nc,1); PM = P1;
+        for i = 1:nc
+            Si = apply_cfg(S, cfgs{i,3}); P1(i) = predicted_width(Si, cfgs{i,2});
+            Si.lin_meas = 1; PM(i) = predicted_width(Si, cfgs{i,2});
+        end
+        save(fullfile(RESDIR,'critical_width4_pred.mat'), 'P1', 'PM', 'cfgs');
+        fid = fopen(fullfile(RESDIR,'critical_width4_pred.txt'),'w');
+        o2(fid, 'Narrowest funnel, four further configurations: predictions, computed before the grid simulations (%s)\n', datestr(now));
+        o2(fid, '%-28s %9s %11s\n', 'configuration', 'rho*', 'rho*_meas');
+        for i = 1:nc, o2(fid, '%-28s %9.4f %11.4f\n', strrep(cfgs{i,1},'\',''), P1(i), PM(i)); end
+        fclose(fid); return
+    end
+    PR = load(fullfile(RESDIR,'critical_width4_pred.mat'));
+    [ii, jj, tt] = ndgrid(1:nc, 1:numel(rg), 1:NT); ii = ii(:); jj = jj(:); tt = tt(:);
+    V = zeros(numel(ii),1);
+    parfor q = 1:numel(ii)
+        Sq = set_funnel(apply_cfg(S, cfgs{ii(q),3}), rg(jj(q))*[1;1]);
+        L = sim_ctrl(cfgs{ii(q),2}, Sq, make_trial(Sq, 5000+tt(q)), struct('aw',0));
+        V(q) = ~all(isfinite(L.e(:))) || any(any(abs(L.e) >= Sq.RHO1));
+    end
+    OUT = zeros(nc, numel(rg));
+    for i = 1:nc, for j = 1:numel(rg), OUT(i,j) = sum(V(ii==i & jj==j)); end, end
+    W = NaN(nc,1); CA = false(nc,1); CB = false(nc,1);
+    for i = 1:nc
+        j = find(cumsum(OUT(i,end:-1:1)) > 0, 1);       % first failing width, counted from the widest
+        if isempty(j), W(i) = rg(1); elseif j > 1, W(i) = rg(end-j+2); end
+        CA(i) = all(OUT(i, rg < PR.P1(i)) == NT);
+        CB(i) = all(OUT(i, rg >= 1.4*PR.P1(i) - 1e-12) == 0);
+    end
+    save(fullfile(RESDIR,'critical_width4.mat'), 'OUT', 'rg', 'cfgs', 'NT', 'W', 'CA', 'CB', 'PR');
+    fid = fopen(fullfile(RESDIR,'critical_width4.txt'),'w');
+    o2(fid, 'Narrowest funnel, four further configurations (protocol in critical_width4_protocol.md); fixed funnel, seeds 5001-%d\n', 5000+NT);
+    o2(fid, 'Trials (of %d) that left the funnel\n%-26s', NT, 'rho_inf'); o2(fid, '%6.3f', rg); o2(fid, '\n');
+    for i = 1:nc, o2(fid, '%-26s', strrep(cfgs{i,1},'\','')); o2(fid, '%6d', OUT(i,:)); o2(fid, '\n'); end
+    o2(fid, '\n%-26s %9s %16s %9s %5s %5s\n', 'configuration', 'rho*', 'observed', 'gap', '(a)', '(b)');
+    for i = 1:nc
+        o2(fid, '%-26s %9.4f    (%.3f, %.3f] %8.1f%% %5d %5d\n', strrep(cfgs{i,1},'\',''), PR.P1(i), W(i)-0.005, W(i), ...
+            100*((W(i)-0.005)/PR.P1(i)-1), CA(i), CB(i));
+    end
+    o2(fid, '(a): all trials leave the funnel at every width below rho*; (b): no trial leaves it at 1.4 rho* or wider\n');
+    o2(fid, '(gap: lower end of the observed interval relative to the prediction)\n');
+    fclose(fid);
+end
+
 function S = set_funnel(S, rhoi)
     t = S.t; S.rhoi = rhoi;
     S.RHO1   = (S.rho0-S.rhoi).*exp(-S.ell.*t)+S.rhoi;
@@ -1107,11 +1531,15 @@ function L = sim_ctrl(c, S, TR, opt)
     % opt: overrides d1 / trig ('abs'|'rel') / et_eps0 for the sweep
     warning('off','MATLAB:nearlySingularMatrix'); warning('off','MATLAB:singularMatrix');  % diverged runs
     warning('off','MATLAB:illConditionedMatrix');
-    S = scale_gains(S, c, S.kappa(c));           % gains of the tuning protocol
+    if c == 9                                    % proposed + fallback: gains of both controllers
+        S = scale_gains(scale_gains(S, 1, S.kappa(1)), 2, S.kappa(2));
+    else
+        S = scale_gains(S, c, S.kappa(c));       % gains of the tuning protocol
+    end
     d1 = S.d1; if isfield(opt,'d1'), d1 = opt.d1; end
     eps0 = S.et_eps0; if isfield(opt,'et_eps0'), eps0 = opt.et_eps0; end
     trig = 'none';
-    if c==1 || c==7, trig = 'abs'; end
+    if c==1 || c==7 || c==9, trig = 'abs'; end
     if c==6, trig = 'rel'; end
     if isfield(opt,'trig'), trig = opt.trig; end
     if ~isempty(getenv('FORCE_TRIG')), trig = getenv('FORCE_TRIG'); end
@@ -1119,7 +1547,7 @@ function L = sim_ctrl(c, S, TR, opt)
     % eta' = -aw_a (1 - xi^2) eta + aw_b max(0, |u| - aw_thr*umax), with u the
     % drive command of the previous sample. eta stays exactly zero while no
     % drive command exceeds aw_thr*umax; opt.aw = 0 gives the fixed funnel.
-    aw = (c==1 || c==7) && S.aw; if isfield(opt,'aw'), aw = aw && opt.aw; end
+    aw = (c==1 || c==7 || c==9) && S.aw; if isfield(opt,'aw'), aw = aw && opt.aw; end
     if isfield(opt,'aw_b'), S.aw_b = opt.aw_b; end
     if isfield(opt,'aw_thr'), S.aw_thr = opt.aw_thr; end
     if isfield(opt,'aw_a'), S.aw_a = opt.aw_a; end
@@ -1137,6 +1565,7 @@ function L = sim_ctrl(c, S, TR, opt)
     vqf = TR.x0(3:4); uf = zeros(2,1); th_h = zeros(2,1); aq_h = zeros(2,1); K_h = S.K0;
     df = zeros(2,1); dfd = zeros(2,1);
     mph = 0; Kh = S.K0; ei = zeros(2,1);
+    fb_on = false; L.fb_k = 0;               % c = 9: switched to PID+AW (permanently) at sample fb_k
     for k = 1:N-1
         tk = S.t(k); x = X(:,k); first = (k==1);
         qd = S.QD(:,k); dqd = S.DQD(:,k); ddqd = S.DDQD(:,k);
@@ -1146,7 +1575,8 @@ function L = sim_ctrl(c, S, TR, opt)
         vqf = (1-S.lp_v)*vqf + S.lp_v*dqm; dq = vqf;
         e = qm-qd; de = dq-dqd; r1 = S.RHO1(:,k); dr1 = S.DRHO1(:,k);
         m2u = P.m2; Ku = S.K0; custom = false;
-        switch c
+        cl = c; if c == 9, cl = 1 + fb_on; end      % c = 9: proposed until the switch, then PID+AW
+        switch cl
             case {1,7}   % ---- proposed: PPC backstepping at torque level (Slotine-Li form) ----
                 ra = r1 + eta;                                     % widened funnel (= rho if eta = 0)
                 xi1 = clampxi(e./ra); eps1 = atanh(xi1); R1 = 1./(ra.*(1-xi1.^2));
@@ -1169,7 +1599,7 @@ function L = sim_ctrl(c, S, TR, opt)
                 tau_fb = -S.lam.*R1.*eps1 - S.kap2*(Mh*z);         % feedback torque, K2 = kap2*Mhat
                 tau_s = Mh*dalpha + Ch*alpha + Gh + S.B0.*dq + tau_fb;   % tau* (10)
                 a_q = dalpha + Mh\tau_fb;
-                if c==1                                            % adaptation (11)
+                if cl==1                                           % adaptation (11)
                     Yp = payload_reg(qm,dq,dalpha,alpha,P);
                     mph = mph + Ts*(-S.gam_m*(Yp.'*z) - S.sig*mph);
                     mph = min(max(mph,S.mp_lo),S.mp_hi);
@@ -1178,6 +1608,9 @@ function L = sim_ctrl(c, S, TR, opt)
                 end
                 L.chi(:,k) = eta;
                 eta = min(S.aw_cap*S.rhoi, max(0, eta + Ts*deta)); % widening state, at most aw_cap*rho_inf
+                if c == 9 && any(eta >= S.aw_cap*S.rhoi)           % widening at its bound: fall back
+                    fb_on = true; L.fb_k = k;
+                end
                 Ku = Kh; custom = true;
                 L.eps1(:,k) = eps1; L.epsz(:,k) = z;
             case 2       % ---- PID + anti-windup ----
@@ -1218,6 +1651,7 @@ function L = sim_ctrl(c, S, TR, opt)
             case 'rel', fireT = norm(th_h-tau_s) >= S.et_sig*norm(tau_s) + eps0;
             otherwise,  fireT = true;
         end
+        if c == 9 && fb_on, fireT = true; end            % after the switch: PID+AW transmits every sample
         fire = first || fireT || fireK;
         L.trigK(k) = fireK && ~fireT && ~first;                 % event caused by the guard only
         if fire, th_h = tau_s; aq_h = a_q; K_h = Ku; L.trig(k) = true; end

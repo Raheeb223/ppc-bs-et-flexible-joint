@@ -1,0 +1,15 @@
+Narrowest funnel, four further configurations (protocol in critical_width4_protocol.md); fixed funnel, seeds 5001-5010
+Trials (of 10) that left the funnel
+rho_inf                    0.020 0.025 0.030 0.035 0.040 0.045 0.050 0.055 0.060 0.065 0.070 0.075 0.080 0.085 0.090 0.095 0.100 0.105 0.110 0.115 0.120 0.125 0.130 0.135 0.140 0.145 0.150
+Proposed, lag 8 ms            10    10    10    10    10    10    10    10     2     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0
+Proposed, lag 2 ms            10    10    10    10    10    10    10     9     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0
+Proposed, omega_f = 100       10    10    10    10    10    10    10     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0
+Proposed, kappa = 30          10    10    10    10    10    10    10    10    10    10     2     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0     0
+
+configuration                   rho*         observed       gap   (a)   (b)
+Proposed, lag 8 ms            0.0505    (0.060, 0.065]     18.8%     1     1
+Proposed, lag 2 ms            0.0514    (0.055, 0.060]      6.9%     1     1
+Proposed, omega_f = 100       0.0468    (0.050, 0.055]      6.9%     1     1
+Proposed, kappa = 30          0.0708    (0.070, 0.075]     -1.1%     0     1
+(a): all trials leave the funnel at every width below rho*; (b): no trial leaves it at 1.4 rho* or wider
+(gap: lower end of the observed interval relative to the prediction)
