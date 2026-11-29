@@ -434,7 +434,7 @@ function draw_gaintuning(G, names, FIGDIR)
     set(gca, 'XScale', 'log', 'XTick', k(1:2:end), 'XTickLabel', compose('%.2f', k(1:2:end)), ...
         'XMinorTick', 'off', 'XMinorGrid', 'off');
     xlim([k(1)/1.06 k(end)*1.06]); ylim([10 50]);
-    xlabel('Bandwidth factor \kappa'); ylabel('RMSE_{sum} (mrad)');
+    xlabel('Bandwidth factor \chi'); ylabel('RMSE_{sum} (mrad)');
     legend('Location', 'northoutside', 'NumColumns', 3, 'Box', 'off');
     savefig_png(f, fullfile(FIGDIR, 'fig_gaintuning.png'));
 end
@@ -507,6 +507,7 @@ function disturbance_test(S, RESDIR)
     NT = 20; nc = size(conds,1); nr = size(runs,1);
     Z = zeros(nc, nr);
     DB = struct('LEFT',Z,'DIV',Z,'PEAK',Z,'RMSE',Z,'SAT',Z,'ETAMAX',Z,'LEFTW',Z);
+    QA = zeros(nc, NT, nr, 7);    % per-trial outcomes (paired: same trial for every controller)
     for ic = 1:nc
         Sc = S; Sc.dp_amp = conds{ic,2}; Sc.dp_dur = conds{ic,3};
         Q = zeros(NT, nr, 7);
@@ -522,6 +523,7 @@ function disturbance_test(S, RESDIR)
             end
             Q(tr,:,:) = row;
         end
+        QA(ic,:,:,:) = Q;
         for r = 1:nr
             m = squeeze(Q(:,r,:)); ok = m(:,2) == 0;
             DB.LEFT(ic,r) = sum(m(:,1)); DB.DIV(ic,r) = sum(m(:,2)); DB.PEAK(ic,r) = median(m(:,3));
@@ -531,7 +533,27 @@ function disturbance_test(S, RESDIR)
         end
         fprintf('  disturbance: %s done\n', conds{ic,1});
     end
-    save(fullfile(RESDIR,'dist_results.mat'), 'DB', 'conds', 'runs', 'NT', 'amps', 'durs');
+    save(fullfile(RESDIR,'dist_results.mat'), 'DB', 'QA', 'conds', 'runs', 'NT', 'amps', 'durs');
+    % exact two-sided McNemar test, proposed controller (run 1) against each other run,
+    % on 'left the funnel' and on 'lost stability' (paired trials)
+    fid = fopen(fullfile(RESDIR,'dist_mcnemar.txt'),'w');
+    o2(fid, 'Exact McNemar test (two-sided), proposed controller against each controller, paired trials\n');
+    o2(fid, 'Entries: b/c p, b = trials only the proposed controller failed, c = trials only the other failed\n');
+    for kk = 1:2
+        lbl = {'left the funnel', 'lost stability'};
+        o2(fid, '\n%s\n%-16s', lbl{kk}, ''); o2(fid, '%20s', runs{2:end,3}); o2(fid, '\n');
+        for ic = 1:nc
+            o2(fid, '%-16s', conds{ic,1});
+            for r = 2:nr
+                a1 = QA(ic,:,1,kk) > 0; ar = QA(ic,:,r,kk) > 0;
+                b = sum(a1 & ~ar); c = sum(~a1 & ar);
+                if b + c == 0, p = 1; else, p = min(1, 2*binocdf(min(b,c), b+c, 0.5)); end
+                o2(fid, '%20s', sprintf('%d/%d p=%.3g', b, c, p));
+            end
+            o2(fid, '\n');
+        end
+    end
+    fclose(fid);
     fid = fopen(fullfile(RESDIR,'dist.txt'),'w');
     o2(fid, 'Disturbance stress test (protocol in disturbance_protocol.md), %d trials per condition, seeds 6001-%d\n', NT, 6000+NT);
     f = {'LEFT','left the funnel (trials)','%12d'; 'DIV','diverged (trials)','%12d'; ...
